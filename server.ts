@@ -131,6 +131,22 @@ import {
   type AuditEntry,
   type AuditLedgerStore,
 } from './src/lib/security/audit_ledger';
+import {
+  CommercialSecurityError as BlueprintSecurityError,
+  getCommercialBlueprint,
+  listCommercialBlueprints,
+  materializeBlueprint,
+} from './src/lib/commercial/blueprint_factory';
+import {
+  decomposeCommercialMission,
+  executeMicroTicketPlan,
+} from './src/lib/commercial/decomposer';
+import {
+  CommercialProposalError,
+  generateCommercialProposal,
+  type CommercialCurrency,
+  type CommercialUrgency,
+} from './src/lib/commercial/proposal_engine';
 import type {
   AgentRole,
   BenchmarkReport,
@@ -2001,6 +2017,92 @@ code{background:#020617;padding:2px 6px;border-radius:4px;color:#38bdf8}</style>
         detail: runtimeTelemetry.sweepDetail,
       },
     });
+  });
+
+  // v6 Part 1: commercial starter factory, bilingual proposal engine and the
+  // sequential micro-ticket DAG. All inference stays behind local_synthesis.
+  app.get('/api/commercial/blueprints', (_req, res) => {
+    const blueprints = listCommercialBlueprints();
+    res.json({ blueprints, total: blueprints.length });
+  });
+
+  app.post('/api/commercial/proposal', (req, res) => {
+    try {
+      const proposal = generateCommercialProposal({
+        clientName: String(req.body?.clientName || ''),
+        projectTitle: String(req.body?.projectTitle || ''),
+        rawBrief: String(req.body?.rawBrief || ''),
+        blueprintId: String(req.body?.blueprintId || ''),
+        currency: String(req.body?.currency || 'EGP') as CommercialCurrency,
+        urgency: String(req.body?.urgency || 'standard') as CommercialUrgency,
+      });
+      recordAudit(
+        'commercial.proposal',
+        proposal.id,
+        { currency: proposal.currency, urgency: proposal.urgency, total: proposal.pricing.total },
+        proposal.projectTitle,
+      );
+      res.json({ proposal });
+    } catch (err) {
+      res.status(400).json({
+        code: err instanceof CommercialProposalError ? err.code : 'PROPOSAL_FAILED',
+        error: err instanceof Error ? err.message : 'تعذر إعداد المقترح التجاري.',
+      });
+    }
+  });
+
+  app.post('/api/commercial/build', async (req, res) => {
+    try {
+      const blueprintId = String(req.body?.blueprintId || '').trim();
+      const blueprint = getCommercialBlueprint(blueprintId);
+      const brief = String(req.body?.brief || '').trim() || blueprint.descriptionEn;
+      const workspaceRoot = path.join(DATA_DIR, 'workspaces');
+      const safeId = blueprintId.replace(/[^a-z0-9-]/g, '').slice(0, 40) || 'blueprint';
+      const targetDir = path.join(workspaceRoot, 'commercial', `${safeId}_${Date.now()}`);
+
+      const materialization = materializeBlueprint({
+        blueprintId,
+        targetDir,
+        allowedRoots: [workspaceRoot],
+        projectName: String(req.body?.projectName || blueprint.titleEn),
+        clientName: String(req.body?.clientName || 'GENESIS-OMEGA Client'),
+      });
+      const plan = decomposeCommercialMission({
+        brief,
+        blueprintId,
+        targetLang: String(req.body?.targetLang || 'ar'),
+      });
+      const coderOptions = brainInferenceOptions('coder');
+      const execution = await executeMicroTicketPlan({
+        workspaceDir: targetDir,
+        plan,
+        autoRun: req.body?.autoRun === true,
+        model: resolveBrainModel('coder', installedBrains),
+        numCtx: coderOptions.numCtx,
+        numPredict: coderOptions.numPredict,
+        allowedRoots: [workspaceRoot],
+        deps: {
+          audit: (entry) => {
+            recordAudit(entry.action, entry.target, entry.outcome, entry.detail);
+          },
+          onEvent: (event) => {
+            studioEvents.publish('work_order', event);
+          },
+        },
+      });
+      recordAudit(
+        'commercial.build',
+        targetDir,
+        { blueprintId, tickets: plan.tickets.length, passed: execution.passed, autoRun: execution.autoRun },
+        brief.slice(0, 200),
+      );
+      res.status(201).json({ materialization, plan, execution });
+    } catch (err) {
+      res.status(400).json({
+        code: err instanceof BlueprintSecurityError ? err.code : 'COMMERCIAL_BUILD_FAILED',
+        error: err instanceof Error ? err.message : 'تعذر تنفيذ خطة البناء التجاري.',
+      });
+    }
   });
 
   // 2. Projects CRUD & Pipeline

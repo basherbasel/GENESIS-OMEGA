@@ -35,6 +35,7 @@ genesis-omega/
 │   ├── lib/enterprise/        الأقسام العشرة وآلة حالة أوامر العمل وصيانة المستودعات ومجلس المراجعة ومقياس الدقة (v2/v3).
 │   ├── lib/security/          حارس المسارات وفاحص التلوث متعدد اللغات والسجل المشفر متسلسل التجزئة.
 │   ├── lib/runtime/           ذاكرة SHA-256، ضاغط سياق، بوابة صياغة، كاسر ركود وحارس عمليات (v4).
+│   ├── lib/commercial/        مخططات تجارية جاهزة للتشغيل، تفكيك مايكر، وتسعير عروض ثلاثي العملات (v6).
 │   ├── lib/re_lab/            فاحص ثنائي/برمجي/بروتوكولي بمسارات حارسية وكاش محتوى (v5).
 │   └── lib/voice/             توجيه نوايا ثنائي اللغة، حوار محلي، STT محلي، تطهير بيئة العمليات.
 ├── data/                      حالة التشغيل: omega_store.db (WAL) + مرآة omega_store.json + workspaces/exports/voice_cache.
@@ -79,6 +80,10 @@ genesis-omega/
 | brains/anti_hallucination.ts | تثبيت واردات/رموز حقيقي وخاص بـ JSON/PATCH صارم يمنع الهلوسة قبل التحويل. |
 | runtime/fast_cache.ts | ذاكرة محتوى SHA-256 بـ LRU 256، ضاغط سياق، بوابة صياغة سريعة. |
 | runtime/resilience_guard.ts | كاسر ركود الإصلاح، قتل شجرة العمليات، تنظيف المساحات القديمة. |
+| commercial/blueprint_sources.ts | ثمانية مخططات تجارية كاملة كقوالب نصية `String.raw` مع رموز `{{PLACEHOLDER}}` (مشروع/عميل/سنة/علامة رجوع). |
+| commercial/blueprint_factory.ts | فهرس المخططات وتجسيدها إلى ملفات حقيقية + `manifest.json` بتجزئة SHA-256، مع حارس مسار مقيّد وتطهير بيئة العمليات وبوابة صياغة سريعة. |
+| commercial/decomposer.ts | تفكيك المهمة التجارية إلى شرائح مايكر عبر أربع مراحل حتمية وترتيب DAG، وتنفيذها بجارٍ مُحكم (تحقق رموز/استيراد + فشل مغلق عبر `local_synthesis`). |
+| commercial/proposal_engine.ts | محرك عروض الأسعار متعدد العملات (EGP/USD/SAR) بمعاملات استعجال/مخاطر ونسب مراحل، ومخرجات markdown ثنائية اللغة + JSON مُهيكل. |
 | enterprise/deep_tech_divisions.ts | 7 أقسام R&D عميقة، تصنيف حتمي، وخطة معمارية إلزامية بثلاث طبقات. |
 | re_lab/binary_inspector.ts | رؤوس ثنائية/برمجية، إنتروبيا، نصوص، فك حزم بروتوكول مع CRC-16 وحارس مسار. |
 | solution_catalog.ts | 24 نطاق حل emits حزمة كاملة قابلة للتحقق. |
@@ -104,7 +109,7 @@ genesis-omega/
 | voice/voice_dialogue.ts | كشف لغة المتحدث، توجيه نوايا حتمي (أمر عمل/مستودع/إصلاح/لغة/دكتور/ملخص) وحوار محلي عبر `local_synthesis` بفشل مغلق. |
 | voice/offline_stt.ts | تفريغ صوتي محلي اختياري (Whisper/Vosk) بسقف بايتات وبيئة معقّمة و`STT_NOT_CONFIGURED`. |
 | voice/voice_process.ts | تطهير بيئة العمليات الفرعية وإدارة حمولة الصوت وامتداداته. |
-| `*.test.ts` | 33 ملف اختبار تغطي 154 حالة (آخر تشغيل: 154 ناجح، 0 فاشل). |
+| `*.test.ts` | 34 ملف اختبار تغطي 170 حالة (آخر تشغيل: 170 ناجح، 0 فاشل). |
 | `playwright.config.ts` + `e2e/studio.spec.ts` | 14 اختبارات متصفح E2E منفصلة عن `npm test`. |
 
 ## مكوّنات الواجهة
@@ -142,3 +147,4 @@ genesis-omega/
 12. فحص التلوث `taint_scanner` يعمل في مرحلة `SECURITY_AUDIT` لأوامر العمل وفي تدقيق المستودعات، وكل نتيجة/ترقية/إجراء صوتي يُسجَّل في `audit_ledger` بسلسلة تجزئة ويُبثّ على `ledger` over SSE.
 13. v4: `anti_hallucination` يفحص الواردات والرموز قبل أي تحقق OS، ثم `fast_cache` يعيد استخدام نتائج الرسم/التلوث للملفات غير المعدّلة، ثم `fast_fail syntax gate` يفحص الصياغة قبل تشغيل الاختبارات الكاملة؛ `resilience_guard` يوقف دورات الإصلاح الراكدة ويقتل أشجار العمليات وينظّف المساحات القديمة. `/api/runtime/metrics` يقرأ كل هذه العدّادات الحقيقية.
 14. v5: أوامر العمل العميقة تُصنَّف تلقائياً إلى 7 أقسام وتحصل على خطة ثلاثية الطبقات؛ `/api/re/inspect-binary` يفحص الملف بمسار حارسى وكاش SHA-256 ويسجّل النتيجة في `audit_ledger`، و`/api/re/decode-frame` يفك الحزم حسب مخطط حقول صريح مع تحقق CRC-16.
+15. v6: `GET /api/commercial/blueprints` يعرض كتالوج المخططات الثمانية، و`POST /api/commercial/proposal` يعيد عرضاً ثلاثي العملات بالعربية والإنجليزية مع قيد في `audit_ledger`، و`POST /api/commercial/build` يجسّد المخطط إلى `projects/` بحارس مسار، ثم `decomposer` يقطّع المهمة إلى شرائح مايكر وينفّذها عبر `local_synthesis` → `llama-bridge` بلا أي سحابة، مع بث `work_order` على SSE وقيد `commercial.build` في السجل.
