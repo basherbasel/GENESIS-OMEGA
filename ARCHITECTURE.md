@@ -46,7 +46,7 @@ genesis-omega/
 ├── projects/industrial-digital-twin/  مشروع v5 ثلاثي الطبقات: C++17 core + Python bridge + HMI + OS tests.
 ├── public/assets/aistudio/    أصول واجهة المنصة الأصلية.
 ├── playwright.config.ts       إعداد Playwright: webServer + chromium + baseURL.
-├── e2e/studio.spec.ts         14 اختبار E2E حقيقية (تنقل/لغة/لوحة/نموذج/SSE/أقسام/أمر عمل/PDF/صيانة/تبديل/حوار/لوحات v3/قياسات v4/مختبر v5).
+├── e2e/studio.spec.ts         15 اختبار E2E حقيقية (تنقل/لغة/لوحة/نموذج/SSE/أقسام/أمر عمل/PDF/صيانة/تبديل/حوار/لوحات v3/قياسات v4/مختبر v5/فرقة المتخصصين v6).
 └── .github/workflows/ci.yml   install + lint + test + doctor --ci + build.
 ```
 
@@ -101,7 +101,7 @@ genesis-omega/
 | store_schema.ts | مخطط Zod يمنع تحميل متجر تالف قبل استخدام حقوله. |
 | verifier.ts | يشغّل اختبارات نظام التشغيل الفعلية ويمنع أرقاماً مُختلقة. |
 | watcher.ts | يراقب المجلدات ويقارن SHA-256 ويُطلق تدقيقاً عند التغيير. |
-| `i18n.ts` | قاموس عربي/إنجليزي من 536 مفتاحاً يغطي كل شلّ الواجهة والحوار الصوتي ولوحات v3/v4/v5، مع حفظ اللغة محلياً. |
+| `i18n.ts` | قاموس عربي/إنجليزي من 609 مفاتيح يغطي كل شلّ الواجهة والحوار الصوتي ولوحات v3/v4/v5 وفرقة المتخصصين v6، مع حفظ اللغة محلياً. |
 | brain_registry.ts | 4 ملفات عقول محلية ببارامترات حتمية وخريطة نماذج مثبّتة. |
 | repo_indexer.ts | فهرس رموز متعدد اللغات بلا تبعيات مع ميزانية رموز. |
 | surgical_patcher.ts | SEARCH/REPLACE آمن بفحص مسارات وتحقق وتراجع ذري. |
@@ -115,7 +115,7 @@ genesis-omega/
 | voice/offline_stt.ts | تفريغ صوتي محلي اختياري (Whisper/Vosk) بسقف بايتات وبيئة معقّمة و`STT_NOT_CONFIGURED`. |
 | voice/voice_process.ts | تطهير بيئة العمليات الفرعية وإدارة حمولة الصوت وامتداداته. |
 | `*.test.ts` | 35 ملف اختبار تغطي 192 حالة (آخر تشغيل: 192 ناجح، 0 فاشل). |
-| `playwright.config.ts` + `e2e/studio.spec.ts` | 14 اختبارات متصفح E2E منفصلة عن `npm test`. |
+| `playwright.config.ts` + `e2e/studio.spec.ts` | 15 اختبار متصفح E2E منفصلة عن `npm test`. |
 
 ## مكوّنات الواجهة
 
@@ -131,7 +131,7 @@ genesis-omega/
 | ExportModal.tsx | تصدير ZIP ونشر Git واختيار Dry Run. |
 | AuthGate.tsx | شاشة الدخول عندما يُضبط OMEGA_API_KEY. |
 | DashboardView.tsx | لوحة قياسات بـ CSS خالص من بيانات المتجر والمتحقق. |
-| EnterpriseView.tsx | تبويب أوامر الشركة: الأقسام العشرة، إنشاء/تشغيل أمر، ومراقبة الانتقالات الحيّة. |
+| EnterpriseView.tsx | تبويب أوامر الشركة: الأقسام العشرة، إنشاء/تشغيل أمر، مراقبة الانتقالات الحيّة، لوحات الصيانة/v3/v4/v5، ولوحة فرقة المتخصصين v6 (عرض القدرات والـ25 متخصصاً، توجيه المهمة، وتقرير التوزيع المُحكم). |
 | VoiceHud.tsx | حوار صوتي ثنائي اللغة: اختيار اللغة، Push-to-Talk، محادثة مستمرة، Barge-In، مؤشرات حالة، وسجل حوار. |
 
 كل مكوّنات الشلّ تستقبل `language` وتمرّر نصوصها الثابتة عبر `t(language, key)`؛ عناوين المشاريع ومخرجات المتحقق تبقى بيانات بلغتها الأصلية. سكربتات `bootstrap.ps1/.sh` لا تغيّر PATH ولا تسحب نماذج إلا بعلم صريح، و`CONTRIBUTING.md` يمنع تعديل `ai_pipeline.ts`.
@@ -153,4 +153,4 @@ genesis-omega/
 13. v4: `anti_hallucination` يفحص الواردات والرموز قبل أي تحقق OS، ثم `fast_cache` يعيد استخدام نتائج الرسم/التلوث للملفات غير المعدّلة، ثم `fast_fail syntax gate` يفحص الصياغة قبل تشغيل الاختبارات الكاملة؛ `resilience_guard` يوقف دورات الإصلاح الراكدة ويقتل أشجار العمليات وينظّف المساحات القديمة. `/api/runtime/metrics` يقرأ كل هذه العدّادات الحقيقية.
 14. v5: أوامر العمل العميقة تُصنَّف تلقائياً إلى 7 أقسام وتحصل على خطة ثلاثية الطبقات؛ `/api/re/inspect-binary` يفحص الملف بمسار حارسى وكاش SHA-256 ويسجّل النتيجة في `audit_ledger`، و`/api/re/decode-frame` يفك الحزم حسب مخطط حقول صريح مع تحقق CRC-16.
 15. v6: `GET /api/commercial/blueprints` يعرض كتالوج المخططات الثمانية، و`POST /api/commercial/proposal` يعيد عرضاً ثلاثي العملات بالعربية والإنجليزية مع قيد في `audit_ledger`، و`POST /api/commercial/build` يجسّد المخطط إلى `projects/` بحارس مسار، ثم `decomposer` يقطّع المهمة إلى شرائح مايكر وينفّذها عبر `local_synthesis` → `llama-bridge` بلا أي سحابة، مع بث `work_order` على SSE وقيد `commercial.build` في السجل.
-16. v6 الجزء 2: `GET /api/fleet/agents` و`GET /api/fleet/capabilities` يعرضان 25 متخصصاً ومصفوفة القدرات؛ `POST /api/fleet/route` يوجّه المهمة ثنائية اللغة حتمياً إلى فرقة ويبني برومبتات محدودة؛ `POST /api/fleet/dispatch` ينفّذ حتى `maxStages` مراحل عبر `local_synthesis` → `llama-bridge` (advisory بتحقق اقتباسات بلا كتابة/تنفيذ، وimplement ببوابات صارمة وكتابة ذرّية بعد النجاح فقط) مع بث `work_order` وتدقيق `fleet.route`/`fleet.stage`/`fleet.dispatch_complete`.
+16. v6 الجزء 2: `GET /api/fleet/agents` و`GET /api/fleet/capabilities` يعرضان 25 متخصصاً ومصفوفة القدرات؛ `POST /api/fleet/route` يوجّه المهمة ثنائية اللغة حتمياً إلى فرقة ويبني برومبتات محدودة؛ `POST /api/fleet/dispatch` ينفّذ حتى `maxStages` مراحل عبر `local_synthesis` → `llama-bridge` (advisory بتحقق اقتباسات بلا كتابة/تنفيذ، وimplement ببوابات صارمة وكتابة ذرّية بعد النجاح فقط) مع بث `work_order` وتدقيق `fleet.route`/`fleet.stage`/`fleet.dispatch_complete`. تعرض لوحة `EnterpriseView.tsx` (`enterprise-fleet`) القدرات والمتخصصين وتوجّه المهام وتستدعي التوزيع في اللغتين، مع فشل مغلق في الواجهة عند غياب مساحة العمل أو ملفات الهدف لوضع implement.

@@ -11,8 +11,8 @@ sh scripts/bootstrap.sh --pull-models    # يسحب النماذج صراحةً 
 npm install
 cp .env.example .env.local   # أضف GEMINI_API_KEY اختيارياً للتوليد السحابي
 npm run dev                  # http://127.0.0.1:3000
-npm test                     # 154 اختبار وحدة/تكامل
-npm run test:e2e             # 14 اختبار متصفح حقيقية (Playwright)
+npm test                     # 192 اختبار وحدة/تكامل
+npm run test:e2e             # 15 اختبار متصفح حقيقية (Playwright)
 npm run check                # lint + test + secrets + doctor
 ```
 
@@ -251,9 +251,47 @@ curl -X POST http://localhost:3000/api/re/decode-frame \
 
 Inspection is strictly defensive/interoperability-oriented: canonical path guards, 32 MiB cap, real ELF/PE/Mach-O/Android boot/GPT/GGUF header parsing, Shannon entropy windows, offset-tagged strings, CRC-16 frame decoding, SHA-256 cache reuse and audit-ledger records. No payload generation or DRM bypass.
 
+## v6 Commercial factory (Part 1)
+
+Eight runnable commercial starter blueprints ship as deterministic `String.raw` templates, materialized to disk with a SHA-256 `manifest.json` under a confined-path guard. The proposal engine prices projects in `EGP`, `USD` or `SAR` with transparent urgency multipliers, and the micro-ticket decomposer splits a brief into four ordered phases of 1-to-3-file slices that execute sequentially through `local_synthesis` → `llama-bridge.generate()` (fail-closed, no cloud fallback).
+
+```bash
+curl http://localhost:3000/api/commercial/blueprints
+curl -X POST http://localhost:3000/api/commercial/proposal \
+  -H 'Content-Type: application/json' \
+  -d '{"clientName":"Acme","projectTitle":"Inventory Portal","rawBrief":"متجر إلكتروني مع لوحة إدارة ومدفوعات","blueprintId":"ecommerce-inventory-sync","currency":"EGP","urgency":"standard"}'
+curl -X POST http://localhost:3000/api/commercial/build \
+  -H 'Content-Type: application/json' \
+  -d '{"blueprintId":"ecommerce-inventory-sync","brief":"لوحة إدارة مخزون","projectName":"Inventory Portal","clientName":"Acme"}'
+```
+
+- `GET /api/commercial/blueprints` — the eight blueprint entries with metadata and capabilities.
+- `POST /api/commercial/proposal` — bilingual Arabic/English Markdown plus structured pricing JSON, recorded in `audit_ledger` (`commercial.proposal`).
+- `POST /api/commercial/build` — materializes the blueprint inside `data/workspaces/commercial/`, runs the micro-ticket DAG and returns `{ materialization, plan, execution }`; every stage publishes `work_order` on SSE and writes a `commercial.build` ledger entry. `autoRun: true` opts into the local synthesis boundary.
+
+## v6 Specialist Programmer Fleet (Part 2)
+
+The **أوامر الشركة** tab includes a bilingual fleet panel backed by four endpoints. The roster covers 25 specialists bound to real departments and brain roles (24 implementable + `software-architect` advisory-only); the capability matrix spans 40 languages, 17 algorithm families, 16 data structures, 15 math domains, 8 data formats and all 18 ecosystems.
+
+```bash
+curl http://localhost:3000/api/fleet/agents
+curl http://localhost:3000/api/fleet/capabilities
+curl -X POST http://localhost:3000/api/fleet/route \
+  -H 'Content-Type: application/json' \
+  -d '{"mission":"ابنِ نموذج تعلم آلي لتصنيف النصوص باستخدام Python مع تقييم على بيانات محجوزة","reportLanguage":"ar"}'
+# ثم استخدم الخطة الناتجة في:
+curl -X POST http://localhost:3000/api/fleet/dispatch \
+  -H 'Content-Type: application/json' \
+  -d '{"plan":{...},"mode":"advisory"}'
+```
+
+- `GET /api/fleet/agents` / `GET /api/fleet/capabilities` — deterministic roster, coverage and catalog consistency (`catalogIssues: []`).
+- `POST /api/fleet/route` — deterministic Arabic/English router (diacritics/tatweel normalisation, language detection from text and file hints, SHA-256 plan id, bounded stage prompts ≤ 6000 chars). Same input → identical plan.
+- `POST /api/fleet/dispatch` — grounded, rate-limited dispatcher. `advisory` returns strict JSON and verifies every file/line citation against real files without writing or executing; `implement` requires an allowed workspace and explicit target files, enforces strict JSON, placeholder/secret/dangerous-pattern/syntax/import/symbol gates, and writes atomically only after all stages pass. All inference goes through `local_synthesis` → `llama-bridge` with timeouts and AbortSignal; failures close with explicit codes. `verificationRan` is always `false` because the dispatcher does not run project test suites, and the panel states this explicitly.
+
 ## Verification & integrity policy
 
-- `npm test` runs **every** unit/integration test file under `src/lib/*.test.ts` (33 files, 154 cases). Browser tests are separate: `npm run test:e2e` (14 cases, including the v5 bilingual RE lab). It is the
+- `npm test` runs **every** unit/integration test file under `src/lib/*.test.ts` (35 files, 192 cases). Browser tests are separate: `npm run test:e2e` (15 cases, including the v5 bilingual RE lab and the v6 fleet panel). It is the
   canonical check; `npm run lint` / `npx tsc --noEmit` must also pass with zero errors.
 - Verification reports count **only tests the OS runner actually executed**. When no test
   suite exists in a generated project, the report says so explicitly instead of inventing

@@ -330,3 +330,98 @@ test('صيانة مستودع قائم: تدقيق حقيقي ورفض مسار 
     fs.rmSync(repo, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }
 });
+
+test('فرقة المتخصصين البرمجيين: توجيه حتمي، تحقق صريح، ولوحة ثنائية اللغة تفشل مغلقة', async ({ page, request }) => {
+  // 1. Deterministic roster and capability endpoints.
+  const agentsRes = await request.get('/api/fleet/agents');
+  expect(agentsRes.ok()).toBeTruthy();
+  const agentsBody = await agentsRes.json();
+  expect(agentsBody.contract).toBe('genesis-omega/fleet/v1');
+  expect(agentsBody.total).toBe(25);
+  expect(agentsBody.agents).toHaveLength(25);
+  expect(agentsBody.agents.filter((agent: { canImplement: boolean }) => agent.canImplement)).toHaveLength(24);
+  const architect = agentsBody.agents.find((agent: { id: string }) => agent.id === 'software-architect');
+  expect(architect?.canImplement).toBe(false);
+
+  const capsRes = await request.get('/api/fleet/capabilities');
+  expect(capsRes.ok()).toBeTruthy();
+  const caps = await capsRes.json();
+  expect(caps.stats).toEqual({
+    languageCount: 40,
+    algorithmFamilyCount: 17,
+    dataStructureCount: 16,
+    mathDomainCount: 15,
+    dataFormatCount: 8,
+  });
+  expect(caps.catalogIssues).toEqual([]);
+  expect(caps.coverage.uncoveredLanguages).toEqual([]);
+  expect(caps.coverage.unmappedEcosystems).toEqual([]);
+
+  // 2. Arabic mission routes deterministically with bounded prompts.
+  const mission = 'ابنِ نموذج تعلم آلي لتصنيف النصوص باستخدام Python مع تقييم على بيانات محجوزة';
+  const routePayload = { mission, reportLanguage: 'ar' };
+  const routeRes = await request.post('/api/fleet/route', { data: routePayload });
+  expect(routeRes.ok()).toBeTruthy();
+  const routeBody = await routeRes.json();
+  expect(routeBody.plan.contract).toBe('genesis-omega/fleet/v1');
+  expect(routeBody.plan.squad[0].agentId).toBe('ai-ml-engineer');
+  expect(routeBody.plan.detectedLanguages).toContain('python');
+  expect(routeBody.plan.reportLanguage).toBe('ar');
+  expect(routeBody.plan.maxPromptChars).toBe(6000);
+  expect(routeBody.plan.stages.length).toBeGreaterThanOrEqual(1);
+  for (const stage of routeBody.plan.stages) {
+    expect(stage.promptChars).toBeLessThanOrEqual(6000);
+  }
+  const routeAgain = await (await request.post('/api/fleet/route', { data: routePayload })).json();
+  expect(routeAgain.plan.id).toBe(routeBody.plan.id);
+
+  // 3. Validation failures are explicit and fail closed without any model call.
+  const emptyRes = await request.post('/api/fleet/route', { data: { mission: '   ' } });
+  expect(emptyRes.status()).toBe(400);
+  expect((await emptyRes.json()).code).toBe('EMPTY_MISSION');
+
+  const invalidPlanRes = await request.post('/api/fleet/dispatch', { data: {} });
+  expect(invalidPlanRes.status()).toBe(400);
+  expect((await invalidPlanRes.json()).code).toBe('INVALID_PLAN');
+
+  const noWorkspaceRes = await request.post('/api/fleet/dispatch', {
+    data: { plan: routeBody.plan, mode: 'implement', targetFiles: ['model.py'] },
+  });
+  expect(noWorkspaceRes.status()).toBe(400);
+  expect((await noWorkspaceRes.json()).code).toBe('WORKSPACE_REQUIRED');
+
+  // 4. Bilingual panel: capabilities, roster, routing and fail-closed dispatch.
+  await page.goto('/');
+  await page.getByRole('button', { name: 'أوامر الشركة' }).click();
+  const fleet = page.getByTestId('enterprise-fleet');
+  await expect(fleet).toBeVisible();
+  await expect(fleet).toContainText('فرقة المتخصصين البرمجيين');
+  const capabilities = page.getByTestId('fleet-capabilities');
+  await expect(capabilities).toContainText('اللغات: 40');
+  await expect(capabilities).toContainText('الفهرس متسق (0 مشاكل)');
+  const agentList = page.getByTestId('fleet-agent-list');
+  await expect(agentList).toContainText('مهندس الذكاء الاصطناعي والتعلم الآلي');
+  await expect(agentList).toContainText('استشاري فقط');
+  await expect(page.getByTestId('fleet-plan-empty')).toBeVisible();
+  await expect(page.getByTestId('fleet-report-empty')).toBeVisible();
+
+  await page.getByTestId('fleet-mission-input').fill(mission);
+  await page.getByTestId('fleet-route-button').click();
+  const planPanel = page.getByTestId('fleet-plan');
+  await expect(planPanel).toBeVisible();
+  await expect(planPanel).toContainText(routeBody.plan.id);
+  await expect(planPanel).toContainText('مهندس الذكاء الاصطناعي والتعلم الآلي');
+  await expect(planPanel).toContainText('python');
+
+  await page.getByTestId('fleet-mode-select').selectOption('implement');
+  await page.getByTestId('fleet-dispatch-button').click();
+  await expect(page.getByTestId('fleet-error')).toContainText('أدخل مساحة عمل آمنة لوضع التنفيذ.');
+  await expect(page.getByTestId('fleet-report-empty')).toBeVisible();
+
+  // 5. English toggle renders the fleet in English.
+  await page.getByRole('button', { name: 'English' }).click();
+  await expect(fleet).toContainText('Specialist Programmer Fleet');
+  await expect(page.getByTestId('fleet-route-button')).toContainText('Route mission to squad');
+  await expect(page.getByTestId('fleet-dispatch-button')).toContainText('Dispatch via local model');
+  await expect(agentList).toContainText('AI/ML Engineer');
+});

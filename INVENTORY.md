@@ -8,7 +8,7 @@
 git ls-files | Measure-Object -Line          → 168 ملفاً متتبعاً (بعد هذا الالتزام)
 Get-ChildItem src/lib/**/*.test.ts           → 35 ملف اختبار
 npm test                                     → 192 pass / 0 fail / 0 skipped
-npm run test:e2e                             → 14 pass / 0 fail (Playwright chromium)
+npm run test:e2e                             → 15 pass / 0 fail (Playwright chromium)
 npm run check                                → critical 9/9 · exit 0
 ./scripts/bootstrap.sh --pull-models         → تهيئة لينكس/ماك (سحب النماذج اختياري وصريح)
 ```
@@ -23,7 +23,7 @@ npm run check                                → critical 9/9 · exit 0
 | `models` | 4 | `models/brains/Modelfile.architect|coder|healer|auditor` — قوالب Ollama متتبعة؛ الأوزان الثنائية مستبعدة. |
 | `projects` | 11 | `projects/industrial-digital-twin/` — مشروع v5 الحقيقي: C++17 core + Python bridge + HMI + OS tests. |
 | `.github` | 1 | `workflows/ci.yml`. |
-| `e2e` | 1 | `studio.spec.ts` — 14 اختبار متصفح حقيقية عبر Playwright (منها مختبر v5 ثنائي اللغة). |
+| `e2e` | 1 | `studio.spec.ts` — 15 اختبار متصفح حقيقية عبر Playwright (منها مختبر v5 ثنائي اللغة وفرقة المتخصصين v6 مع توجيه حتمي وفشل مغلق). |
 | `public` | 2 | أصول المنصة الأصلية. |
 
 ## سجل الاختبارات (35 ملفاً / 192 اختباراً)
@@ -47,7 +47,7 @@ npm run check                                → critical 9/9 · exit 0
 | `healer.test.ts` | 5 | تشخيص ورقع وتحقق ورفض تحسين غير مُقاس. |
 | `job_queue.test.ts` | 3 | تسلسل المهام، فشل معزول، أحداث الحالة. |
 | `integrity.test.ts` | 5 | SHA-256 وحارس المسارات وتسريب المتغيرات. |
-| `i18n.test.ts` | 3 | اكتمال الترجمات (536 مفتاحاً عربياً/إنجليزياً)، التبديل والتنسيق، رفض لغة غير معروفة. |
+| `i18n.test.ts` | 3 | اكتمال الترجمات (609 مفاتيح عربية/إنجليزية تشمل لوحة فرقة المتخصصين v6)، التبديل والتنسيق، رفض لغة غير معروفة. |
 | `llama-bridge.test.ts` | 4 | mutex، timeout 100ms، MODEL_NOT_FOUND، ABORTED. |
 | `local_models.test.ts` | 6 | كتالوج 34 نموذجاً، توجيه محلي، عميل Ollama، معرّفات Gemini. |
 | `local_synthesis.test.ts` | 3 | توليد عبر الجسر، رفض المسارات، فشل مغلق بلا سحابة. |
@@ -71,7 +71,7 @@ npm run check                                → critical 9/9 · exit 0
 ```
 npm run lint         → tsc --noEmit
 npm test             → 192/192
-npm run test:e2e     → 14/14 (Playwright)
+npm run test:e2e     → 15/15 (Playwright)
 npm run check:secrets→ SECRETS_OK findings=0
 npm run doctor       → critical 9/9
 npm run doctor -- --ci → critical 4/4 · 5 skipped (مُعلن)
