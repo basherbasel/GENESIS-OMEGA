@@ -147,6 +147,32 @@ import {
   type CommercialCurrency,
   type CommercialUrgency,
 } from './src/lib/commercial/proposal_engine';
+import {
+  FLEET_CONTRACT_VERSION,
+  fleetCatalogIssues,
+  getFleetCoverage,
+  listFleetAgents,
+} from './src/lib/fleet/agent_roster';
+import {
+  ALGORITHM_FAMILIES,
+  DATA_FORMATS,
+  DATA_STRUCTURES,
+  ECOSYSTEM_LANGUAGE_MAP,
+  FLEET_LANGUAGES,
+  MATH_DOMAINS,
+  getFleetMatrixStats,
+} from './src/lib/fleet/capability_matrix';
+import {
+  FleetRoutingError,
+  routeFleetMission,
+  type FleetMissionPlan,
+  type FleetReportLanguage,
+} from './src/lib/fleet/router';
+import {
+  FleetDispatchError,
+  dispatchFleetMission,
+  type FleetDispatchMode,
+} from './src/lib/fleet/dispatcher';
 import type {
   AgentRole,
   BenchmarkReport,
@@ -1056,7 +1082,10 @@ async function startServer() {
   const rateWindowMs = Math.max(1000, Number(process.env.OMEGA_RATE_LIMIT_WINDOW_MS || 60_000));
   const apiLimiter = new RateLimiter(rateMax, rateWindowMs);
   const limitedPath = (p: string) =>
-    p.startsWith('/api/projects') || p.startsWith('/api/voice/') || p.startsWith('/api/solutions/generate');
+    p.startsWith('/api/projects') ||
+    p.startsWith('/api/voice/') ||
+    p.startsWith('/api/solutions/generate') ||
+    p.startsWith('/api/fleet/dispatch');
 
   app.use((req, res, next) => {
     if (!limitedPath(req.path)) {
@@ -2101,6 +2130,129 @@ code{background:#020617;padding:2px 6px;border-radius:4px;color:#38bdf8}</style>
       res.status(400).json({
         code: err instanceof BlueprintSecurityError ? err.code : 'COMMERCIAL_BUILD_FAILED',
         error: err instanceof Error ? err.message : 'تعذر تنفيذ خطة البناء التجاري.',
+      });
+    }
+  });
+
+  // v6 Part 2: bilingual fleet of specialist programmer agents. Routing is
+  // pure/deterministic; dispatch is grounded, fail-closed and local-only.
+  app.get('/api/fleet/agents', (_req, res) => {
+    const agents = listFleetAgents();
+    res.json({ contract: FLEET_CONTRACT_VERSION, agents, total: agents.length });
+  });
+
+  app.get('/api/fleet/capabilities', (_req, res) => {
+    res.json({
+      contract: FLEET_CONTRACT_VERSION,
+      languages: FLEET_LANGUAGES,
+      algorithms: ALGORITHM_FAMILIES,
+      dataStructures: DATA_STRUCTURES,
+      mathDomains: MATH_DOMAINS,
+      dataFormats: DATA_FORMATS,
+      ecosystemLanguageMap: ECOSYSTEM_LANGUAGE_MAP,
+      stats: getFleetMatrixStats(),
+      coverage: getFleetCoverage(),
+      catalogIssues: fleetCatalogIssues(),
+    });
+  });
+
+  app.post('/api/fleet/route', (req, res) => {
+    try {
+      const body = req.body || {};
+      const reportLanguage: FleetReportLanguage | undefined =
+        body.reportLanguage === 'ar' || body.reportLanguage === 'en' ? body.reportLanguage : undefined;
+      const plan = routeFleetMission({
+        mission: String(body.mission || ''),
+        title: body.title !== undefined ? String(body.title) : undefined,
+        targetLanguage: body.targetLanguage !== undefined ? String(body.targetLanguage) : undefined,
+        fileHints: Array.isArray(body.fileHints)
+          ? body.fileHints.map((item: unknown) => String(item))
+          : undefined,
+        agentId: body.agentId !== undefined ? String(body.agentId) : undefined,
+        maxAgents: body.maxAgents !== undefined ? Number(body.maxAgents) : undefined,
+        reportLanguage,
+        evidence: Array.isArray(body.evidence)
+          ? body.evidence.map((item: unknown) => String(item))
+          : undefined,
+      });
+      recordAudit(
+        'fleet.route',
+        plan.id,
+        {
+          lead: plan.squad[0]?.agentId || null,
+          squad: plan.squad.map((member) => member.agentId),
+          detectedLanguages: plan.detectedLanguages,
+          confidence: plan.confidence.level,
+          stages: plan.stages.length,
+        },
+        plan.title,
+      );
+      res.json({ plan });
+    } catch (err) {
+      if (err instanceof FleetRoutingError) {
+        res.status(400).json({ code: err.code, error: err.message });
+        return;
+      }
+      res.status(500).json({
+        code: 'FLEET_ROUTE_FAILED',
+        error: err instanceof Error ? err.message : 'تعذر توجيه المهمة إلى فرقة المتخصصين.',
+      });
+    }
+  });
+
+  app.post('/api/fleet/dispatch', async (req, res) => {
+    try {
+      const body = req.body || {};
+      const plan = body.plan as FleetMissionPlan | undefined;
+      if (
+        !plan ||
+        typeof plan !== 'object' ||
+        typeof plan.id !== 'string' ||
+        typeof plan.mission !== 'string' ||
+        !Array.isArray(plan.stages)
+      ) {
+        res.status(400).json({
+          code: 'INVALID_PLAN',
+          error: 'مطلوب خطة مهمة صالحة من /api/fleet/route.',
+        });
+        return;
+      }
+      const mode = (body.mode === undefined ? 'advisory' : String(body.mode)) as FleetDispatchMode;
+      const report = await dispatchFleetMission({
+        plan,
+        mode,
+        workspaceDir: body.workspaceDir !== undefined ? String(body.workspaceDir) : undefined,
+        targetFiles: Array.isArray(body.targetFiles)
+          ? body.targetFiles.map((item: unknown) => String(item))
+          : undefined,
+        maxStages: body.maxStages !== undefined ? Number(body.maxStages) : undefined,
+        model: body.model !== undefined ? String(body.model) : undefined,
+        numCtx: body.numCtx !== undefined ? Number(body.numCtx) : undefined,
+        numPredict: body.numPredict !== undefined ? Number(body.numPredict) : undefined,
+        timeoutMs: body.timeoutMs !== undefined ? Number(body.timeoutMs) : undefined,
+        deps: {
+          resolveModel: (agent) => {
+            const options = brainInferenceOptions(agent.brainRole);
+            return {
+              model: resolveBrainModel(agent.brainRole, installedBrains),
+              numCtx: options.numCtx,
+              numPredict: options.numPredict,
+            };
+          },
+          audit: (entry) => {
+            recordAudit(entry.action, entry.target, entry.outcome, entry.detail);
+          },
+          onEvent: (event) => {
+            studioEvents.publish('work_order', event);
+          },
+        },
+      });
+      res.json({ report });
+    } catch (err) {
+      const known = err instanceof FleetDispatchError || err instanceof BlueprintSecurityError;
+      res.status(known ? 400 : 500).json({
+        code: known ? (err as FleetDispatchError | BlueprintSecurityError).code : 'FLEET_DISPATCH_FAILED',
+        error: err instanceof Error ? err.message : 'تعذر تنفيذ مهمة الفرقة.',
       });
     }
   });

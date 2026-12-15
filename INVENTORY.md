@@ -1,13 +1,13 @@
 # INVENTORY — جرد الملفات والاختبارات
 
-هذا السجل مولّد من أوامر فعلية، لا من تقدير. آخر تحديث: 2026-11-24.
+هذا السجل مولّد من أوامر فعلية، لا من تقدير. آخر تحديث: 2026-12-16.
 
 ## طريقة الجرد
 
 ```
-git ls-files | Measure-Object -Line          → 163 ملفاً متتبعاً (بعد هذا الالتزام)
-Get-ChildItem src/lib/**/*.test.ts           → 34 ملف اختبار
-npm test                                     → 170 pass / 0 fail / 0 skipped
+git ls-files | Measure-Object -Line          → 168 ملفاً متتبعاً (بعد هذا الالتزام)
+Get-ChildItem src/lib/**/*.test.ts           → 35 ملف اختبار
+npm test                                     → 192 pass / 0 fail / 0 skipped
 npm run test:e2e                             → 14 pass / 0 fail (Playwright chromium)
 npm run check                                → critical 9/9 · exit 0
 ./scripts/bootstrap.sh --pull-models         → تهيئة لينكس/ماك (سحب النماذج اختياري وصريح)
@@ -18,7 +18,7 @@ npm run check                                → critical 9/9 · exit 0
 | المجلد | عدد الملفات | المحتوى |
 |---|---|---|
 | `(root)` | 28 | `server.ts`، إعدادات الحزمة (`package.json`/`package-lock.json`/`bun.lock`/`tsconfig.json`/`vite.config.ts`/`playwright.config.ts`/`index.html`/`metadata.json`/`models.config.json`)، 15 ملف توثيق `.md` (منها `INVENTORY.md`)، `LICENSE`، `.gitignore`، `.env.example`. |
-| `src` | 108 | `App.tsx`، `main.tsx`، `index.css`، 12 مكوّنات، وحدات `lib` + `lib/brains` (6) + `lib/commercial` (4) + `lib/enterprise` (9) + `lib/re_lab` (2) + `lib/runtime` (3) + `lib/security` (3) + `lib/voice` (4)، 34 ملف اختبار (ضمن الـ 108). |
+| `src` | 113 | `App.tsx`، `main.tsx`، `index.css`، 12 مكوّنات، وحدات `lib` + `lib/brains` (6) + `lib/commercial` (4) + `lib/enterprise` (9) + `lib/fleet` (5: 4 وحدات + اختبار) + `lib/re_lab` (2) + `lib/runtime` (3) + `lib/security` (3) + `lib/voice` (4)، 35 ملف اختبار (ضمن الـ 113). |
 | `scripts` | 8 | `backup.ts`, `restore.ts`, `doctor.ts`, `check-secrets.ts`, `windows_job_sandbox.ps1`, `bootstrap.ps1`, `bootstrap.sh`, `vosk_transcribe.mjs`. |
 | `models` | 4 | `models/brains/Modelfile.architect|coder|healer|auditor` — قوالب Ollama متتبعة؛ الأوزان الثنائية مستبعدة. |
 | `projects` | 11 | `projects/industrial-digital-twin/` — مشروع v5 الحقيقي: C++17 core + Python bridge + HMI + OS tests. |
@@ -26,7 +26,7 @@ npm run check                                → critical 9/9 · exit 0
 | `e2e` | 1 | `studio.spec.ts` — 14 اختبار متصفح حقيقية عبر Playwright (منها مختبر v5 ثنائي اللغة). |
 | `public` | 2 | أصول المنصة الأصلية. |
 
-## سجل الاختبارات (34 ملفاً / 170 اختباراً)
+## سجل الاختبارات (35 ملفاً / 192 اختباراً)
 
 | الملف | عدد الحالات | ما يغطيه |
 |---|---|---|
@@ -40,6 +40,7 @@ npm run check                                → critical 9/9 · exit 0
 | `enterprise/enterprise.test.ts` | 4 | دقة تصنيف الأقسام العشرة، تقدم آلة الحالة إلى `VERIFIED_COMMIT` بتحقق OS حقيقي، فشل مغلق لخطأ الجسر ومسار غير آمن. |
 | `enterprise/repo_ingest.test.ts` | 6 | حارس المسار، مانيفست SHA-256 وتدقيق أساس بـ `node --test` فعلي، ترقية ذرّية تحسّن الدرجة وفحص بايتات الملفات غير المعدّلة، فشل مغلق لتراجع الاختبارات أو `TIMEOUT` الجسر، سجل تدقيق محفوظ ورفض جذور النظام. |
 | `enterprise/peer_review_and_precision.test.ts` | 5 | فحوص ثابتة حقيقية، ترقيع بعد مراجعة المدقق مع إعادة تحقق OS، فشل مغلق عند خطأ الجسر، رفض `PEER_REVIEW_REJECTED`، قياس زمن/RSS وتكرار وحدود عددية. |
+| `fleet/fleet.test.ts` | 22 | مصفوفة قدرات (40 لغة، 17 عائلة خوارزميات، 16 بنية بيانات، 15 مجال رياضيات، 8 صيغ بيانات، 18 بيئة)؛ 25 متخصصاً (24 منفّذ + مستشار معماري وحيد) وتغطية كاملة؛ موجّه حتمي عربي/إنجليزي وتطبيع وتنقيط وبرومبتات محدودة؛ موزّع advisory بتحقق اقتباسات ورفض الهلوسة؛ JSON صارم؛ فشل مغلق للجسر والإلغاء والمهلة؛ حل النماذج؛ implement ببوابات نطاق/عناصر نائبة/أسرار/أنماط خطرة/صياغة/استيراد ورموز وكتابة ذرية؛ حراس المسارات والشروط المسبقة. |
 | `event_bus.test.ts` | 4 | عزل المواضيع، إلغاء الاشتراك، إطارات SSE، بث حي، فشل مستمع آمن. |
 | `export_fs.test.ts` | 1 | كتابة الحزمة ورفض مسار `../`. |
 | `git_deploy.test.ts` | 5 | تعقيم البيئة والـ remote ونشر حقيقي. |
@@ -69,7 +70,7 @@ npm run check                                → critical 9/9 · exit 0
 
 ```
 npm run lint         → tsc --noEmit
-npm test             → 170/170
+npm test             → 192/192
 npm run test:e2e     → 14/14 (Playwright)
 npm run check:secrets→ SECRETS_OK findings=0
 npm run doctor       → critical 9/9
@@ -92,6 +93,10 @@ POST /api/re/decode-frame        → field schema + CRC-16 verification
 GET  /api/commercial/blueprints  → 8 مخططات تجارية + واجهة تجسيد آمنة
 POST /api/commercial/proposal    → عرض سعر EGP/USD/SAR ثنائي اللغة + سجل تدقيق
 POST /api/commercial/build       → تجسيد + تفكيك مايكر + تنفيذ مُحكم + أحداث `work_order`
+GET  /api/fleet/agents           → 25 متخصصاً برمجياً ثنائي اللغة (عقد genesis-omega/fleet/v1)
+GET  /api/fleet/capabilities     → 40 لغة + 17 خوارزميات + 16 بنية + 15 رياضيات + 8 صيغ + تغطية
+POST /api/fleet/route            → توجيه حتمي لفرقة متخصصين + قيد `fleet.route`
+POST /api/fleet/dispatch         → تنفيذ مُحكم advisory/implement محلياً + أحداث `work_order` وتدقيق
 scripts/bootstrap.sh --create-brains  → ollama create omega-{architect,coder,healer,auditor}
 ```
 

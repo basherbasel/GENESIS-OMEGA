@@ -43,7 +43,7 @@
 - يستبعد `.env.example`؛ ملفات `.md` تُفحص بنماذج صارمة فلا يُبلَّغ إلا عن مفتاح واضح.
 - الأنماط تتطلب طولاً واقعياً لتجنب الإيجابيات الكاذبة مثل `task-fullstack-py` و`ghp_...`.
 - القيمة التوثيقية `AKIAIOSFODNN7EXAMPLE` مسموح بها صراحةً لأنها تظهر في قوالب المولّد.
-- آخر نتيجة: `SECRETS_OK findings=0 scanned=122` (`npm run check`).
+- آخر نتيجة: `SECRETS_OK findings=0 scanned=168` (`npm run check`).
 
 ## عزل العملية
 
@@ -58,7 +58,7 @@
 ## تحديد المعدل
 
 - `src/lib/rate_limit.ts` يطبّق نافذة ثابتة في الذاكرة لكل عنوان عميل.
-- المسارات المحددة فقط: `/api/projects` و`/api/voice/*` و`/api/solutions/generate`.
+- المسارات المحددة فقط: `/api/projects` و`/api/voice/*` و`/api/solutions/generate` و`/api/fleet/dispatch`.
 - الافتراضي 120 طلباً/دقيقة لكل عميل، قابل للتعديل عبر `OMEGA_RATE_LIMIT_MAX` و`OMEGA_RATE_LIMIT_WINDOW_MS`.
 - الاستجابة عند التجاوز: HTTP 429 مع `Retry-After` ورسالة عربية.
 - تحقق فعلي بـ `OMEGA_RATE_LIMIT_MAX=2`: الطلبات 1 و2 أعطتا 200، والثالثة 429.
@@ -85,6 +85,7 @@
 ## حواجز مسار الملفات (canonical guards)
 
 - `isSafeRelativePath()` في `src/lib/security.ts` يرفض `..` والمسارات المطلقة وأحرف NUL و`.git` و`node_modules` قبل أي كتابة.
+- `fleet/dispatcher.ts` يطبّق `assertSafeCommercialTarget()` على مساحة العمل، ويرفض الروابط الرمزية و`..` ومسارات محركات الأقراص النسبية، ويقيّد الكتابة بملفات الهدف المعلنة بعد نجاح بوابات JSON/النطاق/العناصر النائبة/الأسرار/الصياغة/الاستيراد والرموز، ويرفض أي اقتباس غير موجود في ملف حقيقي.
 - `resolveSafeWatchPath()` في `src/lib/watcher.ts` يحلّ المسار إلى `realpath` ويرفض جذور النظام (`C:\Windows`, `Program Files`, `/etc`, `/usr`, `/bin`, `/System`) والمسارات ذات محرك الأقراص النسبي (`C:`).
 - `validateRepoRoot()` في `src/lib/enterprise/repo_ingest.ts` يطبّق نفس المنطق قبل قراءة أول بايت، والمشي لا يتبع symlinks، والنسخة المعزولة تُحذف في `finally`.
 - `promoteFiles()` يتحقق من كل وجهة داخل جذر المستودع، ويعيد الكتابة الأصلية (rollback) إذا فشل أي write.
