@@ -248,6 +248,50 @@ interface FleetDispatchReport {
   errorDetail?: string;
 }
 
+interface CommercialBlueprintSummary {
+  id: string;
+  titleAr: string;
+  titleEn: string;
+  language: string;
+}
+
+type V6ProgressPhase =
+  | 'routing'
+  | 'local_generation'
+  | 'security_syntax_gates'
+  | 'deterministic_verification'
+  | 'accept'
+  | 'rollback';
+
+interface V6LiveProgress {
+  planId: string;
+  blueprintId: string;
+  ticketId: string;
+  ticketIndex: number;
+  ticketCount: number;
+  phase: V6ProgressPhase;
+  status: 'running' | 'completed' | 'failed';
+  percent: number;
+  agentId: string | null;
+}
+
+interface V6ReportSummary {
+  kind: 'ticket' | 'batch';
+  planId: string;
+  blueprintId: string;
+  passed: boolean;
+  verificationRan: boolean;
+  filesWritten: string[];
+  accepted?: boolean;
+  rolledBack?: boolean;
+  totalTickets?: number;
+  executedTickets?: number;
+  acceptedTickets?: number;
+  rolledBackTickets?: number;
+  errorCode?: string;
+  errorDetail?: string;
+}
+
 function splitCommaList(value: string): string[] {
   return value
     .split(/[,\n]/)
@@ -308,9 +352,19 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ language }) => {
   const [fleetDispatchBusy, setFleetDispatchBusy] = useState(false);
   const [fleetError, setFleetError] = useState<string | null>(null);
 
+  const [v6Blueprints, setV6Blueprints] = useState<CommercialBlueprintSummary[]>([]);
+  const [v6BlueprintId, setV6BlueprintId] = useState('web-saas-rbac');
+  const [v6Brief, setV6Brief] = useState('');
+  const [v6Workspace, setV6Workspace] = useState('');
+  const [v6TicketId, setV6TicketId] = useState('');
+  const [v6Busy, setV6Busy] = useState(false);
+  const [v6Error, setV6Error] = useState<string | null>(null);
+  const [v6Progress, setV6Progress] = useState<V6LiveProgress | null>(null);
+  const [v6Report, setV6Report] = useState<V6ReportSummary | null>(null);
+
   const refresh = useCallback(async () => {
     try {
-      const [depRes, orderRes, runRes, metricsRes, deepTechRes, fleetAgentsRes, fleetCapsRes] = await Promise.all([
+      const [depRes, orderRes, runRes, metricsRes, deepTechRes, fleetAgentsRes, fleetCapsRes, blueprintsRes] = await Promise.all([
         fetch('/api/enterprise/departments'),
         fetch('/api/enterprise/work-orders'),
         fetch('/api/enterprise/ingest/runs'),
@@ -318,6 +372,7 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ language }) => {
         fetch('/api/enterprise/deep-tech'),
         fetch('/api/fleet/agents'),
         fetch('/api/fleet/capabilities'),
+        fetch('/api/commercial/blueprints'),
       ]);
       if (depRes.ok) setDepartments(((await depRes.json()) as { departments: Department[] }).departments);
       if (orderRes.ok) setOrders(((await orderRes.json()) as { workOrders: WorkOrder[] }).workOrders);
@@ -326,6 +381,10 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ language }) => {
       if (deepTechRes.ok) setDeepTech((await deepTechRes.json()) as DeepTechData);
       if (fleetAgentsRes.ok) setFleetAgents(((await fleetAgentsRes.json()) as { agents: FleetAgentSummary[] }).agents);
       if (fleetCapsRes.ok) setFleetCapabilities((await fleetCapsRes.json()) as FleetCapabilities);
+      if (blueprintsRes.ok) {
+        const bpData = (await blueprintsRes.json()) as { blueprints: CommercialBlueprintSummary[] };
+        setV6Blueprints(bpData.blueprints);
+      }
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'request failed');
@@ -335,7 +394,32 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ language }) => {
   useEffect(() => {
     void refresh();
     const source = new EventSource('/api/events');
-    source.addEventListener('work_order', () => void refresh());
+    source.addEventListener('work_order', (message) => {
+      try {
+        const frame = JSON.parse((message as MessageEvent).data) as { payload?: Record<string, unknown> };
+        const payload = frame.payload;
+        if (payload && payload.type === 'v6.ticket_progress') {
+          setV6Progress({
+            planId: String(payload.planId || ''),
+            blueprintId: String(payload.blueprintId || ''),
+            ticketId: String(payload.ticketId || ''),
+            ticketIndex: Number(payload.ticketIndex || 0),
+            ticketCount: Number(payload.ticketCount || 1),
+            phase: payload.phase as V6ProgressPhase,
+            status: payload.status as V6LiveProgress['status'],
+            percent: Number(payload.percent || 0),
+            agentId: typeof payload.agentId === 'string' ? payload.agentId : null,
+          });
+          return;
+        }
+        if (payload && (payload.type === 'v6.ticket_complete' || payload.type === 'v6.batch_complete' || payload.type === 'fleet.stage' || payload.type === 'fleet.complete')) {
+          return;
+        }
+      } catch {
+        // Ignore malformed SSE frames and fall back to normal refresh.
+      }
+      void refresh();
+    });
     source.addEventListener('ingest', (message) => {
       try {
         const frame = JSON.parse((message as MessageEvent).data) as { payload?: IngestStageEvent };
@@ -602,6 +686,58 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ language }) => {
       setFleetError(err instanceof Error ? err.message : 'dispatch failed');
     } finally {
       setFleetDispatchBusy(false);
+    }
+  };
+
+  const v6PhaseLabel = (phase: V6ProgressPhase): string => {
+    switch (phase) {
+      case 'routing':
+        return tr('v6.phase.routing');
+      case 'local_generation':
+        return tr('v6.phase.local_generation');
+      case 'security_syntax_gates':
+        return tr('v6.phase.security_syntax_gates');
+      case 'deterministic_verification':
+        return tr('v6.phase.deterministic_verification');
+      case 'accept':
+        return tr('v6.phase.accept');
+      case 'rollback':
+        return tr('v6.phase.rollback');
+    }
+  };
+
+  const executeV6 = async (modeKind: 'ticket' | 'batch') => {
+    const workspace = v6Workspace.trim();
+    if (workspace.length < 2) {
+      setV6Error(tr('fleet.noWorkspace'));
+      return;
+    }
+    setV6Busy(true);
+    setV6Error(null);
+    setV6Progress(null);
+    setV6Report(null);
+    try {
+      const endpoint = modeKind === 'ticket' ? '/api/v6/execute-ticket' : '/api/v6/execute-batch';
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          blueprintId: v6BlueprintId,
+          brief: v6Brief.trim() || undefined,
+          targetLang: language,
+          workspaceDir: workspace,
+          ...(modeKind === 'ticket' ? { ticketId: v6TicketId.trim() || 'T1.1' } : {}),
+        }),
+      });
+      const data = (await response.json()) as { report?: V6ReportSummary; code?: string; error?: string };
+      if (!response.ok || !data.report) {
+        throw new Error(`${data.code ? `${data.code}: ` : ''}${data.error || 'v6 execution failed'}`);
+      }
+      setV6Report(data.report);
+    } catch (err) {
+      setV6Error(err instanceof Error ? err.message : 'v6 execution failed');
+    } finally {
+      setV6Busy(false);
     }
   };
 
@@ -1360,6 +1496,131 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ language }) => {
           ) : (
             <p className="text-[11px] text-slate-500" data-testid="fleet-report-empty">
               {tr('fleet.noReport')}
+            </p>
+          )}
+        </div>
+
+        <div className="space-y-2 rounded border border-slate-800 px-3 py-2" data-testid="v6-pipeline-panel">
+          <h3 className="text-[11px] font-medium text-cyan-300">{tr('v6.title')}</h3>
+          <p className="text-[11px] text-slate-500">{tr('v6.hint')}</p>
+          {v6Error && (
+            <p className="rounded border border-rose-700 bg-rose-950/40 px-3 py-2 text-xs text-rose-300" data-testid="v6-error">
+              {v6Error}
+            </p>
+          )}
+          <div className="grid gap-2 lg:grid-cols-3">
+            <select
+              value={v6BlueprintId}
+              onChange={(event) => setV6BlueprintId(event.target.value)}
+              aria-label={tr('v6.blueprint')}
+              data-testid="v6-blueprint-select"
+              className="rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-100"
+            >
+              {v6Blueprints.length > 0 ? (
+                v6Blueprints.map((bp) => (
+                  <option key={bp.id} value={bp.id}>
+                    {language === 'ar' ? bp.titleAr : bp.titleEn} ({bp.id})
+                  </option>
+                ))
+              ) : (
+                <option value="web-saas-rbac">web-saas-rbac</option>
+              )}
+            </select>
+            <input
+              value={v6Workspace}
+              onChange={(event) => setV6Workspace(event.target.value)}
+              placeholder={tr('v6.workspace')}
+              aria-label={tr('v6.workspace')}
+              data-testid="v6-workspace-input"
+              className="rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-100"
+            />
+            <input
+              value={v6TicketId}
+              onChange={(event) => setV6TicketId(event.target.value)}
+              placeholder={tr('v6.ticketId')}
+              aria-label={tr('v6.ticketId')}
+              data-testid="v6-ticket-input"
+              className="rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-100"
+            />
+          </div>
+          <input
+            value={v6Brief}
+            onChange={(event) => setV6Brief(event.target.value)}
+            placeholder={tr('v6.briefPlaceholder')}
+            aria-label={tr('v6.brief')}
+            data-testid="v6-brief-input"
+            className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-100"
+          />
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={v6Busy}
+              onClick={() => void executeV6('ticket')}
+              data-testid="v6-execute-ticket-button"
+              className="rounded bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 disabled:opacity-50"
+            >
+              {v6Busy ? tr('v6.executing') : tr('v6.executeTicket')}
+            </button>
+            <button
+              type="button"
+              disabled={v6Busy}
+              onClick={() => void executeV6('batch')}
+              data-testid="v6-execute-batch-button"
+              className="rounded bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 disabled:opacity-50"
+            >
+              {v6Busy ? tr('v6.executing') : tr('v6.executeBatch')}
+            </button>
+          </div>
+
+          {v6Progress && (
+            <div className="space-y-1.5 rounded border border-slate-800 px-2 py-2 text-[11px]" data-testid="v6-progress-bar">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-slate-300">
+                <span>
+                  {tr('v6.progress')}: {v6PhaseLabel(v6Progress.phase)} ({v6Progress.ticketId} · {v6Progress.ticketIndex + 1}/{v6Progress.ticketCount})
+                </span>
+                <span className="font-mono text-cyan-400">
+                  {v6Progress.percent}%{v6Progress.agentId ? ` · ${v6Progress.agentId}` : ''}
+                </span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded bg-slate-800">
+                <div
+                  className={`h-full transition-all duration-200 ${
+                    v6Progress.status === 'failed'
+                      ? 'bg-rose-500'
+                      : v6Progress.phase === 'accept'
+                        ? 'bg-emerald-500'
+                        : 'bg-cyan-500'
+                  }`}
+                  style={{ width: `${Math.max(0, Math.min(100, v6Progress.percent))}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {v6Report ? (
+            <div className="space-y-1 rounded border border-slate-800 px-2 py-1.5 text-[11px] text-slate-300" data-testid="v6-report">
+              <div className={v6Report.passed ? 'text-emerald-400' : 'text-rose-400'}>
+                {v6Report.passed ? tr('fleet.passed') : tr('fleet.failed')} ·{' '}
+                {v6Report.accepted ? tr('v6.accepted') : v6Report.rolledBack ? tr('v6.rolledBack') : v6Report.kind} ·{' '}
+                {tr('v6.verificationRan')}={String(v6Report.verificationRan)}
+              </div>
+              {v6Report.kind === 'batch' && (
+                <div>
+                  {tr('v6.batchSummary')}: {v6Report.acceptedTickets ?? 0}/{v6Report.totalTickets ?? 0} {tr('v6.accepted')}
+                </div>
+              )}
+              <div>
+                {tr('fleet.filesWritten')}: {v6Report.filesWritten.length > 0 ? v6Report.filesWritten.join(', ') : '—'}
+              </div>
+              {v6Report.errorCode && (
+                <div className="text-rose-400">
+                  {tr('fleet.errorCode')}: {v6Report.errorCode} — {v6Report.errorDetail}
+                </div>
+              )}
+            </div>
+          ) : (
+            <p className="text-[11px] text-slate-500" data-testid="v6-report-empty">
+              {tr('v6.noReport')}
             </p>
           )}
         </div>

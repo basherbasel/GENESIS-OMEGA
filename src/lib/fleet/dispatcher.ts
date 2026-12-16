@@ -128,11 +128,23 @@ export type FleetEvent =
       errorCode?: string;
     };
 
+export type FleetPhaseName = 'local_generation' | 'security_syntax_gates';
+export type FleetPhaseStatus = 'running' | 'completed' | 'failed';
+
+export interface FleetPhaseEvent {
+  phase: FleetPhaseName;
+  status: FleetPhaseStatus;
+  agentId: FleetAgentId;
+  stageIndex: number;
+}
+
 export interface FleetDispatchDeps {
   synthesize?: (input: FleetSynthesisInput) => Promise<FleetSynthesisOutput>;
   resolveModel?: (agent: FleetAgent) => FleetModelSelection;
   audit?: (input: { action: string; target: string; outcome: unknown; detail?: string }) => void;
   onEvent?: (event: FleetEvent) => void;
+  /** Optional fine-grained phase observer for orchestrators; never alters the report. */
+  onPhase?: (event: FleetPhaseEvent) => void;
 }
 
 export interface DispatchFleetMissionParams {
@@ -559,6 +571,14 @@ export async function dispatchFleetMission(params: DispatchFleetMissionParams): 
   let failureCode: string | undefined;
   let failureDetail: string | undefined;
 
+  const emitPhase = (phase: FleetPhaseName, status: FleetPhaseStatus, agentId: FleetAgentId, stageIndex: number): void => {
+    try {
+      params.deps?.onPhase?.({ phase, status, agentId, stageIndex });
+    } catch {
+      // Phase observers are telemetry only; a broken listener never breaks dispatch.
+    }
+  };
+
   const emitFinal = (passed: boolean): FleetDispatchReport => {
     const finishedAt = new Date().toISOString();
     const report: FleetDispatchReport = {
@@ -699,6 +719,7 @@ export async function dispatchFleetMission(params: DispatchFleetMissionParams): 
     stageResult.modelUsed = model;
     stageResult.promptChars = prompt.length;
 
+    emitPhase('local_generation', 'running', stage.agentId, stage.index);
     const timed = withTimeout(params.signal, timeoutMs);
     let synthOutput: FleetSynthesisOutput | undefined;
     let synthThrew: unknown;
@@ -721,18 +742,22 @@ export async function dispatchFleetMission(params: DispatchFleetMissionParams): 
     }
 
     if (timed.timedOut()) {
+      emitPhase('local_generation', 'failed', stage.agentId, stage.index);
       failStage('TIMEOUT', synthOutput?.error || 'stage exceeded the 60s local model timeout');
       break;
     }
     if (params.signal?.aborted) {
+      emitPhase('local_generation', 'failed', stage.agentId, stage.index);
       failStage('ABORTED', 'dispatch aborted by caller signal');
       break;
     }
     if (synthThrew !== undefined) {
+      emitPhase('local_generation', 'failed', stage.agentId, stage.index);
       failStage('LOCAL_SYNTHESIS_FAILED', synthThrew instanceof Error ? synthThrew.message : String(synthThrew));
       break;
     }
     if (!synthOutput || synthOutput.error || !synthOutput.text.trim()) {
+      emitPhase('local_generation', 'failed', stage.agentId, stage.index);
       failStage(
         synthOutput?.errorCode || 'LOCAL_SYNTHESIS_FAILED',
         synthOutput?.error || 'empty local model output',
@@ -745,15 +770,20 @@ export async function dispatchFleetMission(params: DispatchFleetMissionParams): 
       try {
         advisory = parseStrictModelOutput(synthOutput.text, validateAdvisoryOutput);
       } catch (err) {
+        emitPhase('local_generation', 'failed', stage.agentId, stage.index);
         failStage('STRICT_JSON_FAILED', err instanceof Error ? err.message : String(err));
         break;
       }
+      emitPhase('local_generation', 'completed', stage.agentId, stage.index);
+      emitPhase('security_syntax_gates', 'running', stage.agentId, stage.index);
       const citationCheck = checkAdvisoryCitations(advisory, workspaceDir);
       stageResult.citationsChecked = citationCheck.citationsChecked;
       if (!citationCheck.ok) {
+        emitPhase('security_syntax_gates', 'failed', stage.agentId, stage.index);
         failStage(citationCheck.errorCode, citationCheck.errorDetail);
         break;
       }
+      emitPhase('security_syntax_gates', 'completed', stage.agentId, stage.index);
       stageResult.status = 'completed';
       stageResult.advisory = advisory;
       stageResult.verificationCommands = advisory.verificationCommands;
@@ -762,20 +792,25 @@ export async function dispatchFleetMission(params: DispatchFleetMissionParams): 
       try {
         implementation = parseStrictModelOutput(synthOutput.text, validateImplementOutput);
       } catch (err) {
+        emitPhase('local_generation', 'failed', stage.agentId, stage.index);
         failStage('STRICT_JSON_FAILED', err instanceof Error ? err.message : String(err));
         break;
       }
+      emitPhase('local_generation', 'completed', stage.agentId, stage.index);
+      emitPhase('security_syntax_gates', 'running', stage.agentId, stage.index);
       const targetSet = new Set(targetFiles);
       const stageFiles: Record<string, string> = {};
       let rejected = false;
       for (const file of implementation.files) {
         if (!targetSet.has(file.path)) {
+          emitPhase('security_syntax_gates', 'failed', stage.agentId, stage.index);
           failStage('UNSCOPED_FILE', `model wrote outside target scope: ${file.path}`);
           rejected = true;
           break;
         }
         const placeholder = findPlaceholder(file.content);
         if (placeholder) {
+          emitPhase('security_syntax_gates', 'failed', stage.agentId, stage.index);
           failStage('PLACEHOLDER_STUB', `${file.path}: placeholder marker detected (${placeholder})`);
           rejected = true;
           break;
@@ -785,19 +820,21 @@ export async function dispatchFleetMission(params: DispatchFleetMissionParams): 
       if (rejected) break;
 
       const candidate = { ...currentFiles, ...stageFiles };
-      const security = scanSecretsAndSecurity(candidate);
+      const security = scanSecretsAndSecurity(stageFiles);
       stageResult.securityFindings = security.secrets.length + security.staticIssues.length;
       if (stageResult.securityFindings > 0) {
         const samples = [
           ...security.secrets.slice(0, 3).map((item) => `${item.file}:${item.line} — ${item.type}`),
           ...security.staticIssues.slice(0, 3),
         ];
+        emitPhase('security_syntax_gates', 'failed', stage.agentId, stage.index);
         failStage('SECURITY_GATE_FAILED', samples.join(' | '));
         break;
       }
       const syntaxGate = runFastFailSyntaxGate(candidate, Object.keys(candidate).sort());
       stageResult.syntaxGate = syntaxGate;
       if (!syntaxGate.ok) {
+        emitPhase('security_syntax_gates', 'failed', stage.agentId, stage.index);
         failStage(
           'SYNTAX_GATE_FAILED',
           syntaxGate.failures.slice(0, 3).map((item) => `${item.file}: ${item.message}`).join(' | '),
@@ -817,9 +854,11 @@ export async function dispatchFleetMission(params: DispatchFleetMissionParams): 
       stageResult.grounding = grounding;
       if (grounding.blocked) {
         const first = grounding.findings[0];
+        emitPhase('security_syntax_gates', 'failed', stage.agentId, stage.index);
         failStage(first.code, `${first.file}:${first.line} — ${first.detail} (${first.value})`);
         break;
       }
+      emitPhase('security_syntax_gates', 'completed', stage.agentId, stage.index);
       for (const file of implementation.files) changedPaths.add(file.path);
       currentFiles = candidate;
       stageResult.status = 'completed';

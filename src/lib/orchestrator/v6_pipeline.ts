@@ -1,0 +1,1509 @@
+/**
+ * v6 End-to-End Autonomous Execution Loop (Part 3).
+ *
+ * Links the deterministic commercial micro-ticket decomposer, the bilingual
+ * specialist router and the grounded fleet dispatcher into one fail-closed
+ * pipeline:
+ *
+ *   ticket selection -> deterministic routing -> isolated temp sandbox clone
+ *   -> local_synthesis implement dispatch (gates) -> real OS verification
+ *   -> atomic temp-file/rename commit with snapshot backups -> accept/rollback
+ *
+ * The real workspace is validated before any model invocation, model output
+ * never touches it directly, and any gate, verification or commit failure
+ * rolls back atomically leaving the workspace byte-identical. No cloud model
+ * is ever called here.
+ */
+
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import {
+  FLEET_CONTRACT_VERSION,
+  getFleetAgent,
+  type FleetAgent,
+  type FleetAgentId,
+} from '../fleet/agent_roster';
+import {
+  FLEET_LANGUAGES,
+  getFleetLanguage,
+  languagesForFile,
+  resolveFleetLanguage,
+  type FleetLanguageId,
+} from '../fleet/capability_matrix';
+import {
+  routeFleetMission,
+  type FleetConfidence,
+  type FleetMissionPlan,
+  type FleetReportLanguage,
+  type FleetRouteInput,
+  type FleetStageRole,
+} from '../fleet/router';
+import {
+  dispatchFleetMission,
+  type FleetDispatchDeps,
+  type FleetDispatchReport,
+  type FleetEvent,
+  type FleetModelSelection,
+  type FleetPhaseEvent,
+  type FleetSynthesisInput,
+  type FleetSynthesisOutput,
+} from '../fleet/dispatcher';
+import {
+  CommercialSecurityError as BlueprintSecurityError,
+  assertSafeCommercialTarget,
+  defaultCommercialWorkspaceRoots,
+  getCommercialBlueprint,
+  type CommercialBlueprint,
+} from '../commercial/blueprint_factory';
+import {
+  COMMERCIAL_PHASES,
+  decomposeCommercialMission,
+  type CommercialMissionPlan,
+  type MicroTicket,
+} from '../commercial/decomposer';
+import { isSafeRelativePath } from '../security';
+import {
+  runDeterministicVerification,
+  type DeterministicVerificationReport,
+} from './verification';
+
+export const V6_PIPELINE_CONTRACT = 'genesis-omega/v6-execution/v1';
+
+export type V6PipelineErrorCode =
+  | 'WORKSPACE_REQUIRED'
+  | 'WORKSPACE_NOT_FOUND'
+  | 'UNKNOWN_BLUEPRINT'
+  | 'INVALID_PLAN'
+  | 'INVALID_TICKET'
+  | 'MISSING_TARGET_FILE'
+  | 'ROUTING_FAILED';
+
+export class V6PipelineError extends Error {
+  readonly code: V6PipelineErrorCode;
+
+  constructor(code: V6PipelineErrorCode, message: string) {
+    super(message);
+    this.name = 'V6PipelineError';
+    this.code = code;
+  }
+}
+
+/* ---------------------------------- events --------------------------------- */
+
+export type V6ProgressPhase =
+  | 'routing'
+  | 'local_generation'
+  | 'security_syntax_gates'
+  | 'deterministic_verification'
+  | 'accept'
+  | 'rollback';
+
+export type V6ProgressStatus = 'running' | 'completed' | 'failed';
+
+export interface V6TicketProgressEvent {
+  type: 'v6.ticket_progress';
+  planId: string;
+  blueprintId: string;
+  ticketId: string;
+  ticketIndex: number;
+  ticketCount: number;
+  phase: V6ProgressPhase;
+  status: V6ProgressStatus;
+  percent: number;
+  agentId: FleetAgentId | null;
+  at: string;
+}
+
+export interface V6TicketCompleteEvent {
+  type: 'v6.ticket_complete';
+  planId: string;
+  blueprintId: string;
+  ticketId: string;
+  ticketIndex: number;
+  ticketCount: number;
+  passed: boolean;
+  accepted: boolean;
+  rolledBack: boolean;
+  verificationRan: boolean;
+  filesWritten: string[];
+  errorCode?: string;
+  at: string;
+}
+
+export interface V6BatchCompleteEvent {
+  type: 'v6.batch_complete';
+  planId: string;
+  blueprintId: string;
+  totalTickets: number;
+  executedTickets: number;
+  acceptedTickets: number;
+  rolledBackTickets: number;
+  passed: boolean;
+  verificationRan: boolean;
+  errorCode?: string;
+  at: string;
+}
+
+export type V6Event = V6TicketProgressEvent | V6TicketCompleteEvent | V6BatchCompleteEvent;
+
+/** Events published on work_order by the orchestrator and nested dispatcher. */
+export type V6PipelineEvent = V6Event | FleetEvent;
+
+/* ---------------------------------- reports -------------------------------- */
+
+export interface V6RouteSummary {
+  fleetPlanId: string;
+  agentId: FleetAgentId;
+  labelAr: string;
+  labelEn: string;
+  role: FleetStageRole;
+  title: string;
+  detectedLanguages: FleetLanguageId[];
+  confidence: FleetConfidence;
+  matchedKeywords: string[];
+  forcedFallback: boolean;
+  gates: string[];
+  squad: Array<{ agentId: FleetAgentId; role: FleetStageRole; score: number }>;
+}
+
+export interface V6CommitReport {
+  attempted: boolean;
+  committed: boolean;
+  files: string[];
+  method: 'atomic-temp-rename';
+  durationMs: number;
+  errorCode?: string;
+  errorDetail?: string;
+}
+
+export interface V6RollbackReport {
+  performed: boolean;
+  restoredFiles: string[];
+  discardedSandbox: boolean;
+  realWorkspaceUnchanged: boolean;
+  durationMs: number;
+  errorCode?: string;
+  reason?: string;
+  errorDetail?: string;
+}
+
+export interface V6TicketExecutionReport {
+  contract: string;
+  kind: 'ticket';
+  planId: string;
+  blueprintId: string;
+  ticketId: string;
+  ticketIndex: number;
+  ticketCount: number;
+  ticket: MicroTicket;
+  workspaceDir: string;
+  agentId: FleetAgentId;
+  phase: 'accept' | 'rollback';
+  startedAt: string;
+  finishedAt: string;
+  durationMs: number;
+  passed: boolean;
+  accepted: boolean;
+  rolledBack: boolean;
+  verificationRan: boolean;
+  filesWritten: string[];
+  routing: V6RouteSummary;
+  dispatch: FleetDispatchReport;
+  verification: DeterministicVerificationReport;
+  commit: V6CommitReport;
+  rollback: V6RollbackReport;
+  errorCode?: string;
+  errorDetail?: string;
+}
+
+export interface V6BatchExecutionReport {
+  contract: string;
+  kind: 'batch';
+  planId: string;
+  blueprintId: string;
+  workspaceDir: string;
+  startedAt: string;
+  finishedAt: string;
+  durationMs: number;
+  totalTickets: number;
+  executedTickets: number;
+  acceptedTickets: number;
+  rolledBackTickets: number;
+  passed: boolean;
+  verificationRan: boolean;
+  filesWritten: string[];
+  tickets: V6TicketExecutionReport[];
+  errorCode?: string;
+  errorDetail?: string;
+}
+
+/* ----------------------------------- deps ---------------------------------- */
+
+export interface V6PipelineDeps {
+  synthesize?: (input: FleetSynthesisInput) => Promise<FleetSynthesisOutput>;
+  resolveModel?: (agent: FleetAgent) => FleetModelSelection;
+  audit?: (input: { action: string; target: string; outcome: unknown; detail?: string }) => void;
+  onEvent?: (event: V6PipelineEvent) => void;
+  /** Test-only environment overrides for deterministic verification children. */
+  verificationEnv?: NodeJS.ProcessEnv;
+}
+
+export interface ExecuteV6TicketParams {
+  blueprintId?: string;
+  brief?: string;
+  targetLang?: string;
+  workspaceDir?: string;
+  ticketId?: string;
+  plan?: unknown;
+  ticket?: unknown;
+  allowedRoots?: string[];
+  signal?: AbortSignal;
+  dispatchTimeoutMs?: number;
+  verificationTimeoutMs?: number;
+  deps?: V6PipelineDeps;
+}
+
+export interface ExecuteV6BatchParams {
+  blueprintId?: string;
+  brief?: string;
+  targetLang?: string;
+  workspaceDir?: string;
+  plan?: unknown;
+  allowedRoots?: string[];
+  signal?: AbortSignal;
+  dispatchTimeoutMs?: number;
+  verificationTimeoutMs?: number;
+  deps?: V6PipelineDeps;
+}
+
+export interface ResolveTicketRoutingParams {
+  blueprint: CommercialBlueprint;
+  ticket: MicroTicket;
+  brief?: string;
+  targetLang?: string;
+  reportLanguage?: FleetReportLanguage;
+}
+
+export interface TicketRoutingResolution {
+  fleetPlan: FleetMissionPlan;
+  summary: V6RouteSummary;
+  forcedFallback: boolean;
+}
+
+/* --------------------------------- helpers --------------------------------- */
+
+function round2(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function progressPercent(phase: V6ProgressPhase, status: V6ProgressStatus): number {
+  switch (phase) {
+    case 'routing':
+      return status === 'completed' ? 20 : 10;
+    case 'local_generation':
+      return status === 'completed' ? 50 : 35;
+    case 'security_syntax_gates':
+      return status === 'completed' ? 70 : 60;
+    case 'deterministic_verification':
+      return status === 'completed' ? 90 : 78;
+    case 'accept':
+      return 100;
+    case 'rollback':
+      return 100;
+    default:
+      return 0;
+  }
+}
+
+function requireNonEmptyString(value: unknown, field: string, code: V6PipelineErrorCode): string {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new V6PipelineError(code, `${field} must be a non-empty string`);
+  }
+  return value.trim();
+}
+
+function optionalStringArray(value: unknown, field: string, code: V6PipelineErrorCode): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
+    throw new V6PipelineError(code, `${field} must be an array of strings`);
+  }
+  return value.map((item) => String(item));
+}
+
+function parseTicketObject(raw: unknown, code: V6PipelineErrorCode, label: string): MicroTicket {
+  if (!isPlainObject(raw)) throw new V6PipelineError(code, `${label} must be an object`);
+  const id = requireNonEmptyString(raw.id, `${label}.id`, code).slice(0, 64);
+  const phase = raw.phase;
+  if (typeof phase !== 'string' || !COMMERCIAL_PHASES.includes(phase as MicroTicket['phase'])) {
+    throw new V6PipelineError(code, `${label}.phase must be one of ${COMMERCIAL_PHASES.join(', ')}`);
+  }
+  if (!Array.isArray(raw.files) || raw.files.length < 1 || raw.files.length > 3) {
+    throw new V6PipelineError(code, `${label}.files must contain 1..3 relative paths`);
+  }
+  const files: string[] = [];
+  for (const item of raw.files) {
+    if (typeof item !== 'string') throw new V6PipelineError(code, `${label}.files contains a non-string path`);
+    const safe = isSafeRelativePath(item.trim());
+    if (!safe) throw new V6PipelineError(code, `${label}.files contains an unsafe path: ${item.slice(0, 120)}`);
+    if (!files.includes(safe)) files.push(safe);
+  }
+  if (files.length === 0) throw new V6PipelineError(code, `${label}.files must contain at least one valid path`);
+
+  const titleEn = requireNonEmptyString(raw.titleEn, `${label}.titleEn`, code).slice(0, 300);
+  const titleAr = typeof raw.titleAr === 'string' && raw.titleAr.trim() ? raw.titleAr.trim().slice(0, 300) : titleEn;
+  const objective = typeof raw.objective === 'string' && raw.objective.trim() ? raw.objective.trim().slice(0, 2_000) : titleEn;
+  const prompt = requireNonEmptyString(raw.prompt, `${label}.prompt`, code).slice(0, 6_000);
+  const testGate = typeof raw.testGate === 'string' ? raw.testGate.trim().slice(0, 500) : '';
+  const contextRaw = Number(raw.contextChars);
+  const contextChars = Number.isFinite(contextRaw) && contextRaw >= 0 ? Math.floor(contextRaw) : 0;
+  return {
+    id,
+    phase: phase as MicroTicket['phase'],
+    titleAr,
+    titleEn,
+    objective,
+    files,
+    dependsOn: optionalStringArray(raw.dependsOn, `${label}.dependsOn`, code),
+    acceptance: optionalStringArray(raw.acceptance, `${label}.acceptance`, code),
+    prompt,
+    contextChars,
+    testGate,
+  };
+}
+
+function parsePlanObject(raw: unknown): CommercialMissionPlan {
+  if (!isPlainObject(raw)) throw new V6PipelineError('INVALID_PLAN', 'plan must be an object');
+  const id = requireNonEmptyString(raw.id, 'plan.id', 'INVALID_PLAN');
+  const blueprintId = requireNonEmptyString(raw.blueprintId, 'plan.blueprintId', 'INVALID_PLAN');
+  if (typeof raw.brief !== 'string') throw new V6PipelineError('INVALID_PLAN', 'plan.brief must be a string');
+  const targetLang = requireNonEmptyString(raw.targetLang, 'plan.targetLang', 'INVALID_PLAN');
+  if (!Array.isArray(raw.phases)) throw new V6PipelineError('INVALID_PLAN', 'plan.phases must be an array');
+  if (!Array.isArray(raw.tickets) || raw.tickets.length === 0) {
+    throw new V6PipelineError('INVALID_PLAN', 'plan.tickets must be a non-empty array');
+  }
+  if (raw.tickets.length > 64) throw new V6PipelineError('INVALID_PLAN', 'plan.tickets exceeds 64 tickets');
+  const tickets: MicroTicket[] = [];
+  const ids = new Set<string>();
+  for (let index = 0; index < raw.tickets.length; index += 1) {
+    const ticket = parseTicketObject(raw.tickets[index], 'INVALID_PLAN', `plan.tickets[${index}]`);
+    if (ids.has(ticket.id)) throw new V6PipelineError('INVALID_PLAN', `duplicate ticket id in plan: ${ticket.id}`);
+    ids.add(ticket.id);
+    tickets.push(ticket);
+  }
+  const totalFiles = Number.isFinite(Number(raw.totalFiles)) && Number(raw.totalFiles) >= 0 ? Math.floor(Number(raw.totalFiles)) : new Set(tickets.flatMap((ticket) => ticket.files)).size;
+  const maxPromptChars = Number.isFinite(Number(raw.maxPromptChars)) && Number(raw.maxPromptChars) >= 0
+    ? Math.floor(Number(raw.maxPromptChars))
+    : tickets.reduce((max, ticket) => Math.max(max, ticket.prompt.length), 0);
+  return {
+    id,
+    blueprintId,
+    brief: raw.brief,
+    targetLang,
+    phases: raw.phases as CommercialMissionPlan['phases'],
+    tickets,
+    totalFiles,
+    maxPromptChars,
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
+  };
+}
+
+function requireBlueprint(blueprintId: string): CommercialBlueprint {
+  const trimmed = String(blueprintId || '').trim();
+  if (!trimmed) throw new V6PipelineError('UNKNOWN_BLUEPRINT', 'blueprintId is required');
+  try {
+    return getCommercialBlueprint(trimmed);
+  } catch (err) {
+    if (err instanceof BlueprintSecurityError) {
+      throw new V6PipelineError('UNKNOWN_BLUEPRINT', err.message);
+    }
+    throw err;
+  }
+}
+
+function workspaceRoots(allowedRoots: string[] | undefined): string[] {
+  return allowedRoots && allowedRoots.length > 0 ? [...allowedRoots] : defaultCommercialWorkspaceRoots();
+}
+
+/** Validates the real workspace before blueprint, plan, ticket or model work. */
+function resolveRealWorkspace(workspaceDir: unknown, allowedRoots: string[] | undefined): string {
+  const raw = workspaceDir == null ? '' : String(workspaceDir).trim();
+  if (!raw) throw new V6PipelineError('WORKSPACE_REQUIRED', 'workspaceDir is required for v6 execution');
+  const canonical = assertSafeCommercialTarget(raw, { allowedRoots: workspaceRoots(allowedRoots) });
+  if (!fs.existsSync(canonical) || !fs.statSync(canonical).isDirectory()) {
+    throw new V6PipelineError('WORKSPACE_NOT_FOUND', `workspace directory does not exist: ${canonical}`);
+  }
+  return canonical;
+}
+
+function resolveExistingTarget(workspaceDir: string, relativePath: string): string {
+  const safe = isSafeRelativePath(String(relativePath || '').trim());
+  if (!safe) throw new V6PipelineError('MISSING_TARGET_FILE', `unsafe target path: ${String(relativePath).slice(0, 160)}`);
+  const segments = safe.split('/');
+  let current = workspaceDir;
+  for (const segment of segments) {
+    current = path.join(current, segment);
+    let stat: fs.Stats;
+    try {
+      stat = fs.lstatSync(current);
+    } catch {
+      throw new V6PipelineError('MISSING_TARGET_FILE', `target file does not exist: ${safe}`);
+    }
+    if (stat.isSymbolicLink()) {
+      throw new BlueprintSecurityError('PATH_ESCAPE', `symlink is forbidden in target path: ${safe}`);
+    }
+  }
+  const absolute = path.resolve(workspaceDir, ...segments);
+  const rel = path.relative(workspaceDir, absolute);
+  if (rel.startsWith('..') || path.isAbsolute(rel)) {
+    throw new BlueprintSecurityError('PATH_ESCAPE', `target path escapes workspace: ${safe}`);
+  }
+  if (!fs.existsSync(absolute) || !fs.statSync(absolute).isFile()) {
+    throw new V6PipelineError('MISSING_TARGET_FILE', `target file does not exist: ${safe}`);
+  }
+  return absolute;
+}
+
+function assertTicketTargetsExist(realWorkspace: string, ticket: MicroTicket): void {
+  for (const file of ticket.files) resolveExistingTarget(realWorkspace, file);
+}
+
+function uniqueWorkspaceRoots(roots: string[], osTempRoot: string): string[] {
+  const result: string[] = [];
+  for (const root of [...roots, osTempRoot]) {
+    const resolved = path.resolve(String(root || ''));
+    if (!result.includes(resolved)) result.push(resolved);
+  }
+  return result;
+}
+
+/**
+ * Recursively copies regular files into the sandbox. Symlinks are rejected
+ * fail-closed so the isolated clone can never alias the real workspace or OS.
+ */
+function cloneWorkspace(srcDir: string, destDir: string): void {
+  const copyDir = (src: string, dest: string): void => {
+    fs.mkdirSync(dest, { recursive: true });
+    const entries = fs.readdirSync(src, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (entry.name === '.git') continue;
+      const source = path.join(src, entry.name);
+      const target = path.join(dest, entry.name);
+      const stat = fs.lstatSync(source);
+      if (stat.isSymbolicLink()) {
+        const rel = path.relative(srcDir, source).replace(/\\/g, '/');
+        throw new BlueprintSecurityError('PATH_ESCAPE', `symlink is forbidden in workspace: ${rel}`);
+      }
+      if (stat.isDirectory()) copyDir(source, target);
+      else if (stat.isFile()) fs.copyFileSync(source, target);
+    }
+  };
+  copyDir(srcDir, destDir);
+}
+
+function atomicWriteFile(targetAbs: string, content: Buffer, mode?: number): void {
+  const dir = path.dirname(targetAbs);
+  const tmp = path.join(
+    dir,
+    `.${path.basename(targetAbs)}.v6-tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`,
+  );
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(tmp, content, mode !== undefined ? { mode } : undefined);
+    fs.renameSync(tmp, targetAbs);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    } catch {
+      // Best-effort temp cleanup; the original error is reported below.
+    }
+    throw err;
+  }
+}
+
+function restoreBackup(targetAbs: string, backup: { content: Buffer; mode: number }): void {
+  try {
+    atomicWriteFile(targetAbs, backup.content, backup.mode);
+    return;
+  } catch (atomicErr) {
+    try {
+      fs.writeFileSync(targetAbs, backup.content, { mode: backup.mode });
+      return;
+    } catch {
+      throw atomicErr;
+    }
+  }
+}
+
+interface CommitOutcome {
+  committed: boolean;
+  files: string[];
+  restoredFiles: string[];
+  workspaceUnchanged: boolean;
+  rollbackErrorDetail?: string;
+  durationMs: number;
+  errorCode?: string;
+  errorDetail?: string;
+}
+
+/**
+ * Atomically replaces accepted files in the real workspace using same-directory
+ * temp files + rename, with byte snapshots of every target read before the first
+ * write. A mid-commit failure restores every touched target byte-for-byte.
+ */
+function commitAcceptedFiles(
+  realWorkspace: string,
+  sandboxWorkspace: string,
+  allowedTargetFiles: string[],
+  dispatchFilesWritten: string[],
+): CommitOutcome {
+  const started = performance.now();
+  const targets = [...new Set((Array.isArray(dispatchFilesWritten) ? dispatchFilesWritten : []).map((item) => String(item || '')))].sort();
+  const allowed = new Set<string>();
+  for (const item of allowedTargetFiles) {
+    const safe = isSafeRelativePath(String(item || '').trim());
+    if (safe) allowed.add(safe);
+  }
+  const pending: Array<{
+    file: string;
+    realAbs: string;
+    sandboxContent: Buffer;
+    backup: { content: Buffer; mode: number };
+  }> = [];
+
+  try {
+    for (const file of targets) {
+      const safe = isSafeRelativePath(file);
+      if (!safe) throw new Error(`unsafe file path in dispatcher report: ${file.slice(0, 160)}`);
+      if (!allowed.has(safe)) throw new Error(`dispatcher wrote outside ticket target files: ${safe}`);
+      const realAbs = resolveExistingTarget(realWorkspace, safe);
+      const realStat = fs.lstatSync(realAbs);
+      if (!realStat.isFile() || realStat.isSymbolicLink()) {
+        throw new Error(`real workspace target is not a regular file: ${safe}`);
+      }
+      const backup = { content: fs.readFileSync(realAbs), mode: realStat.mode & 0o777 };
+      const sandboxAbs = resolveExistingTarget(sandboxWorkspace, safe);
+      const sandboxStat = fs.lstatSync(sandboxAbs);
+      if (!sandboxStat.isFile() || sandboxStat.isSymbolicLink()) {
+        throw new Error(`sandbox target is not a regular file: ${safe}`);
+      }
+      pending.push({ file: safe, realAbs, sandboxContent: fs.readFileSync(sandboxAbs), backup });
+    }
+  } catch (err) {
+    return {
+      committed: false,
+      files: targets,
+      restoredFiles: [],
+      workspaceUnchanged: true,
+      durationMs: round2(performance.now() - started),
+      errorCode: 'COMMIT_FAILED',
+      errorDetail: `pre-commit validation failed: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+
+  if (pending.length === 0) {
+    return {
+      committed: true,
+      files: [],
+      restoredFiles: [],
+      workspaceUnchanged: true,
+      durationMs: round2(performance.now() - started),
+    };
+  }
+
+  const committedItems: typeof pending = [];
+  try {
+    for (const item of pending) {
+      atomicWriteFile(item.realAbs, item.sandboxContent, item.backup.mode);
+      committedItems.push(item);
+    }
+    return {
+      committed: true,
+      files: pending.map((item) => item.file),
+      restoredFiles: [],
+      workspaceUnchanged: true,
+      durationMs: round2(performance.now() - started),
+    };
+  } catch (err) {
+    const writeError = err instanceof Error ? err.message : String(err);
+    const restoredFiles: string[] = [];
+    const restoreErrors: string[] = [];
+    for (const item of [...committedItems].reverse()) {
+      try {
+        restoreBackup(item.realAbs, item.backup);
+        restoredFiles.push(item.file);
+      } catch (restoreErr) {
+        restoreErrors.push(`${item.file}: ${restoreErr instanceof Error ? restoreErr.message : String(restoreErr)}`);
+      }
+    }
+    const failedItem = pending[committedItems.length];
+    if (failedItem && !restoredFiles.includes(failedItem.file)) {
+      try {
+        restoreBackup(failedItem.realAbs, failedItem.backup);
+      } catch (restoreErr) {
+        restoreErrors.push(`${failedItem.file}: ${restoreErr instanceof Error ? restoreErr.message : String(restoreErr)}`);
+      }
+    }
+    return {
+      committed: false,
+      files: pending.map((item) => item.file),
+      restoredFiles,
+      workspaceUnchanged: restoreErrors.length === 0,
+      ...(restoreErrors.length > 0 ? { rollbackErrorDetail: restoreErrors.join(' | ') } : {}),
+      durationMs: round2(performance.now() - started),
+      errorCode: 'COMMIT_FAILED',
+      errorDetail: `atomic commit failed: ${writeError}`,
+    };
+  }
+}
+
+/* ---------------------------------- routing -------------------------------- */
+
+function buildRouteSummary(fleetPlan: FleetMissionPlan, forcedFallback: boolean): V6RouteSummary {
+  const lead = fleetPlan.squad[0];
+  if (!lead) throw new V6PipelineError('ROUTING_FAILED', 'fleet routing produced no lead specialist');
+  return {
+    fleetPlanId: fleetPlan.id,
+    agentId: lead.agentId,
+    labelAr: lead.labelAr,
+    labelEn: lead.labelEn,
+    role: lead.role,
+    title: fleetPlan.title,
+    detectedLanguages: [...fleetPlan.detectedLanguages],
+    confidence: {
+      level: fleetPlan.confidence.level,
+      score: fleetPlan.confidence.score,
+      rationale: [...fleetPlan.confidence.rationale],
+    },
+    matchedKeywords: [...lead.matchedKeywords],
+    forcedFallback,
+    gates: [...fleetPlan.gates],
+    squad: fleetPlan.squad.map((member) => ({
+      agentId: member.agentId,
+      role: member.role,
+      score: member.score,
+    })),
+  };
+}
+
+/**
+ * Deterministically routes one micro-ticket to an implementable lead specialist.
+ * If the primary router selects an advisory-only role (or fails), it falls back
+ * to the language's primary implementable agents in roster order. Time O(languages
+ * × primary agents); space O(plan).
+ */
+export function resolveTicketRouting(params: ResolveTicketRoutingParams): TicketRoutingResolution {
+  const { blueprint, ticket } = params;
+  const brief = String(params.brief ?? '').trim() || blueprint.descriptionEn;
+  const targetLang = String(params.targetLang ?? 'ar').trim() || 'ar';
+  const mission = [
+    `Micro-ticket ${ticket.id}: ${ticket.titleEn}`,
+    `Objective: ${ticket.objective || ticket.titleEn}`,
+    `Mission brief: ${brief.slice(0, 1_200)}`,
+    `Owned files: ${ticket.files.join(', ')}`,
+  ].join('\n').slice(0, 12_000);
+  const title = `${blueprint.titleEn} — ${ticket.id}`;
+  const evidence = [
+    ...ticket.acceptance.slice(0, 3),
+    `Verification gate: ${blueprint.testCommand}`,
+  ].slice(0, 6);
+  const reportLanguage: FleetReportLanguage =
+    params.reportLanguage ?? (targetLang.toLowerCase().startsWith('en') ? 'en' : 'ar');
+  const baseInput: FleetRouteInput = {
+    mission,
+    title,
+    targetLanguage: blueprint.language,
+    fileHints: ticket.files,
+    maxAgents: 1,
+    reportLanguage,
+    evidence,
+  };
+
+  let initialPlan: FleetMissionPlan | null = null;
+  const errors: string[] = [];
+  try {
+    initialPlan = routeFleetMission(baseInput);
+    const lead = initialPlan.squad[0];
+    if (lead && getFleetAgent(lead.agentId)?.canImplement) {
+      return { fleetPlan: initialPlan, forcedFallback: false, summary: buildRouteSummary(initialPlan, false) };
+    }
+  } catch (err) {
+    errors.push(err instanceof Error ? err.message : String(err));
+  }
+
+  const candidateLanguageIds: string[] = [];
+  if (initialPlan) {
+    for (const languageId of initialPlan.detectedLanguages) candidateLanguageIds.push(languageId);
+  }
+  for (const file of ticket.files) {
+    for (const languageId of languagesForFile(file)) candidateLanguageIds.push(languageId);
+  }
+  const resolvedBlueprintLanguage = resolveFleetLanguage(blueprint.language);
+  if (resolvedBlueprintLanguage) candidateLanguageIds.push(resolvedBlueprintLanguage.id);
+  if (blueprint.ecosystem) candidateLanguageIds.push(String(blueprint.ecosystem).toLowerCase());
+  for (const language of FLEET_LANGUAGES) {
+    if (language.ecosystem === blueprint.ecosystem) candidateLanguageIds.push(language.id);
+  }
+
+  const seenLanguageIds = new Set<string>();
+  for (const rawLanguageId of candidateLanguageIds) {
+    const languageId = String(rawLanguageId || '').trim().toLowerCase();
+    if (!languageId || seenLanguageIds.has(languageId)) continue;
+    seenLanguageIds.add(languageId);
+    const language = getFleetLanguage(languageId);
+    if (!language) continue;
+    for (const agentId of language.primaryAgents) {
+      const agent = getFleetAgent(agentId);
+      if (!agent || !agent.canImplement) continue;
+      try {
+        const fallbackPlan = routeFleetMission({ ...baseInput, agentId: agent.id });
+        const lead = fallbackPlan.squad[0];
+        if (lead && lead.agentId === agent.id && getFleetAgent(lead.agentId)?.canImplement) {
+          return { fleetPlan: fallbackPlan, forcedFallback: true, summary: buildRouteSummary(fallbackPlan, true) };
+        }
+      } catch (err) {
+        errors.push(`${agent.id}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
+
+  throw new V6PipelineError(
+    'ROUTING_FAILED',
+    `unable to route ticket ${ticket.id} to an implementable specialist${errors.length > 0 ? ` (${errors.slice(0, 3).join(' | ')})` : ''}`,
+  );
+}
+
+/* ------------------------------ plan preparation ---------------------------- */
+
+interface PreparedTicket {
+  blueprint: CommercialBlueprint;
+  plan: CommercialMissionPlan;
+  ticket: MicroTicket;
+  ticketIndex: number;
+  realWorkspace: string;
+  baseRoots: string[];
+}
+
+function preparePlan(
+  params: { blueprintId?: string; brief?: string; targetLang?: string; plan?: unknown },
+  allowSuppliedPlan: boolean,
+): { blueprint: CommercialBlueprint; plan: CommercialMissionPlan } {
+  let suppliedPlan: CommercialMissionPlan | null = null;
+  let blueprintId = params.blueprintId == null ? '' : String(params.blueprintId).trim();
+  if (allowSuppliedPlan && params.plan !== undefined) {
+    suppliedPlan = parsePlanObject(params.plan);
+    if (blueprintId && blueprintId !== suppliedPlan.blueprintId) {
+      throw new V6PipelineError(
+        'INVALID_PLAN',
+        `plan blueprintId "${suppliedPlan.blueprintId}" does not match requested blueprint "${blueprintId}"`,
+      );
+    }
+    blueprintId = suppliedPlan.blueprintId;
+  }
+  if (!blueprintId) throw new V6PipelineError('UNKNOWN_BLUEPRINT', 'blueprintId is required');
+  const blueprint = requireBlueprint(blueprintId);
+  if (suppliedPlan) {
+    if (suppliedPlan.blueprintId !== blueprint.id) {
+      throw new V6PipelineError('INVALID_PLAN', `plan does not belong to blueprint ${blueprint.id}`);
+    }
+    return { blueprint, plan: suppliedPlan };
+  }
+  const rawBrief = params.brief == null ? '' : String(params.brief).trim();
+  const targetLang = params.targetLang == null ? 'ar' : String(params.targetLang).trim() || 'ar';
+  const plan = decomposeCommercialMission({
+    brief: rawBrief || blueprint.descriptionEn,
+    blueprintId: blueprint.id,
+    targetLang,
+  });
+  return { blueprint, plan };
+}
+
+function prepareTicketContext(
+  realWorkspace: string,
+  baseRoots: string[],
+  params: ExecuteV6TicketParams,
+): PreparedTicket {
+  const { blueprint, plan } = preparePlan(params, true);
+  let ticket: MicroTicket;
+  let ticketIndex: number;
+  if (params.ticket !== undefined) {
+    ticket = parseTicketObject(params.ticket, 'INVALID_TICKET', 'ticket');
+    const requestedId = params.ticketId == null ? '' : String(params.ticketId).trim();
+    if (requestedId && requestedId !== ticket.id) {
+      throw new V6PipelineError('INVALID_TICKET', `ticket object id "${ticket.id}" does not match ticketId "${requestedId}"`);
+    }
+    ticketIndex = plan.tickets.findIndex((item) => item.id === ticket.id);
+    if (ticketIndex < 0) {
+      throw new V6PipelineError('INVALID_TICKET', `ticket "${ticket.id}" is not part of plan ${plan.id}`);
+    }
+  } else {
+    const ticketId = params.ticketId == null ? '' : String(params.ticketId).trim();
+    if (!ticketId) throw new V6PipelineError('INVALID_TICKET', 'ticketId is required when no ticket object is supplied');
+    ticketIndex = plan.tickets.findIndex((item) => item.id === ticketId);
+    if (ticketIndex < 0) {
+      throw new V6PipelineError('INVALID_TICKET', `ticket "${ticketId}" was not found in plan ${plan.id}`);
+    }
+    ticket = plan.tickets[ticketIndex];
+  }
+  assertTicketTargetsExist(realWorkspace, ticket);
+  return { blueprint, plan, ticket, ticketIndex, realWorkspace, baseRoots };
+}
+
+/* ------------------------------ ticket execution ---------------------------- */
+
+interface RunTicketOptions {
+  dispatchTimeoutMs?: number;
+  verificationTimeoutMs?: number;
+  verificationEnv?: NodeJS.ProcessEnv;
+  signal?: AbortSignal;
+  deps?: V6PipelineDeps;
+}
+
+function makeTicketBase(prep: PreparedTicket, agentId: FleetAgentId, routing: V6RouteSummary) {
+  const { blueprint, plan, ticket, ticketIndex, realWorkspace } = prep;
+  return {
+    contract: V6_PIPELINE_CONTRACT,
+    kind: 'ticket' as const,
+    planId: plan.id,
+    blueprintId: blueprint.id,
+    ticketId: ticket.id,
+    ticketIndex,
+    ticketCount: plan.tickets.length,
+    ticket: {
+      ...ticket,
+      files: [...ticket.files],
+      dependsOn: [...ticket.dependsOn],
+      acceptance: [...ticket.acceptance],
+    },
+    workspaceDir: realWorkspace,
+    agentId,
+    routing,
+  };
+}
+
+async function runPreparedTicket(prep: PreparedTicket, options: RunTicketOptions): Promise<V6TicketExecutionReport> {
+  const { blueprint, plan, ticket, ticketIndex, realWorkspace, baseRoots } = prep;
+  const deps = options.deps || {};
+  const ticketCount = plan.tickets.length;
+  const startedAt = new Date().toISOString();
+  const startedClock = performance.now();
+  const auditTarget = `${plan.id}/${ticket.id}`;
+
+  const emitEvent = (event: V6PipelineEvent): void => {
+    deps.onEvent?.(event);
+  };
+  const audit = (action: string, outcome: unknown, detail?: string): void => {
+    deps.audit?.({
+      action,
+      target: auditTarget,
+      outcome,
+      ...(detail ? { detail: detail.slice(0, 800) } : {}),
+    });
+  };
+  const progress = (
+    phase: V6ProgressPhase,
+    status: V6ProgressStatus,
+    agentId: FleetAgentId | null,
+  ): void => {
+    emitEvent({
+      type: 'v6.ticket_progress',
+      planId: plan.id,
+      blueprintId: blueprint.id,
+      ticketId: ticket.id,
+      ticketIndex,
+      ticketCount,
+      phase,
+      status,
+      percent: progressPercent(phase, status),
+      agentId,
+      at: new Date().toISOString(),
+    });
+  };
+
+  progress('routing', 'running', null);
+  let routing: TicketRoutingResolution;
+  try {
+    routing = resolveTicketRouting({
+      blueprint,
+      ticket,
+      brief: plan.brief,
+      targetLang: plan.targetLang,
+    });
+  } catch (err) {
+    const code = err instanceof V6PipelineError ? err.code : 'ROUTING_FAILED';
+    const detail = err instanceof Error ? err.message : String(err);
+    progress('routing', 'failed', null);
+    audit('v6.route', { status: 'failed', errorCode: code }, detail);
+    if (err instanceof V6PipelineError) throw err;
+    throw new V6PipelineError('ROUTING_FAILED', detail);
+  }
+  const leadAgentId = routing.summary.agentId;
+  progress('routing', 'completed', leadAgentId);
+  audit(
+    'v6.route',
+    {
+      status: 'completed',
+      agentId: leadAgentId,
+      fleetPlanId: routing.summary.fleetPlanId,
+      forcedFallback: routing.forcedFallback,
+      detectedLanguages: routing.summary.detectedLanguages,
+      confidence: routing.summary.confidence.level,
+      stageIndex: 1,
+    },
+    ticket.titleEn,
+  );
+
+  const base = makeTicketBase(prep, leadAgentId, routing.summary);
+  let sandboxDir: string | null = null;
+  const removeSandbox = (): { discarded: boolean; durationMs: number } => {
+    const cleanupStarted = performance.now();
+    if (!sandboxDir) return { discarded: true, durationMs: 0 };
+    const target = sandboxDir;
+    try {
+      fs.rmSync(target, { recursive: true, force: true, maxRetries: 6, retryDelay: 60 });
+    } catch {
+      // Second pass below; the report records whether the directory survived.
+    }
+    if (fs.existsSync(target)) {
+      try {
+        fs.rmSync(target, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 });
+      } catch {
+        // Best-effort cleanup; os temp directory may be swept later.
+      }
+    }
+    const discarded = !fs.existsSync(target);
+    if (discarded) sandboxDir = null;
+    return { discarded, durationMs: round2(performance.now() - cleanupStarted) };
+  };
+
+  interface FailureFinalizeInput {
+    errorCode: string;
+    errorDetail: string;
+    dispatch: FleetDispatchReport;
+    verification: DeterministicVerificationReport;
+    commit: V6CommitReport;
+    restoredFiles: string[];
+    workspaceUnchanged: boolean;
+    rollbackErrorDetail?: string;
+  }
+
+  const finishRollback = (input: FailureFinalizeInput): V6TicketExecutionReport => {
+    const cleanup = removeSandbox();
+    const rollbackReport: V6RollbackReport = {
+      performed: true,
+      restoredFiles: [...input.restoredFiles],
+      discardedSandbox: cleanup.discarded,
+      realWorkspaceUnchanged: input.workspaceUnchanged,
+      durationMs: cleanup.durationMs,
+      errorCode: input.errorCode,
+      reason: input.errorDetail.slice(0, 800),
+      ...(input.rollbackErrorDetail ? { errorDetail: input.rollbackErrorDetail.slice(0, 800) } : {}),
+    };
+    const finishedAt = new Date().toISOString();
+    const durationMs = round2(performance.now() - startedClock);
+    const report: V6TicketExecutionReport = {
+      ...base,
+      phase: 'rollback',
+      startedAt,
+      finishedAt,
+      durationMs,
+      passed: false,
+      accepted: false,
+      rolledBack: true,
+      verificationRan: false,
+      filesWritten: [],
+      dispatch: input.dispatch,
+      verification: input.verification,
+      commit: input.commit,
+      rollback: rollbackReport,
+      errorCode: input.errorCode,
+      errorDetail: input.errorDetail.slice(0, 2_000),
+    };
+    progress('rollback', 'failed', leadAgentId);
+    audit(
+      'v6.rollback',
+      {
+        status: 'failed',
+        reason: input.errorCode,
+        restoredFiles: rollbackReport.restoredFiles,
+        discardedSandbox: rollbackReport.discardedSandbox,
+        realWorkspaceUnchanged: rollbackReport.realWorkspaceUnchanged,
+        errorCode: input.errorCode,
+      },
+      input.errorDetail,
+    );
+    emitEvent({
+      type: 'v6.ticket_complete',
+      planId: plan.id,
+      blueprintId: blueprint.id,
+      ticketId: ticket.id,
+      ticketIndex,
+      ticketCount,
+      passed: false,
+      accepted: false,
+      rolledBack: true,
+      verificationRan: false,
+      filesWritten: [],
+      errorCode: input.errorCode,
+      at: new Date().toISOString(),
+    });
+    audit(
+      'v6.ticket_complete',
+      {
+        passed: false,
+        accepted: false,
+        rolledBack: true,
+        verificationRan: false,
+        filesWritten: 0,
+        errorCode: input.errorCode,
+        durationMs,
+      },
+      input.errorDetail,
+    );
+    return report;
+  };
+
+  const finishAccept = (input: {
+    dispatch: FleetDispatchReport;
+    verification: DeterministicVerificationReport;
+    commit: V6CommitReport;
+    filesWritten: string[];
+  }): V6TicketExecutionReport => {
+    const cleanup = removeSandbox();
+    const rollbackReport: V6RollbackReport = {
+      performed: false,
+      restoredFiles: [],
+      discardedSandbox: cleanup.discarded,
+      realWorkspaceUnchanged: false,
+      durationMs: cleanup.durationMs,
+    };
+    const finishedAt = new Date().toISOString();
+    const durationMs = round2(performance.now() - startedClock);
+    const report: V6TicketExecutionReport = {
+      ...base,
+      phase: 'accept',
+      startedAt,
+      finishedAt,
+      durationMs,
+      passed: true,
+      accepted: true,
+      rolledBack: false,
+      verificationRan: true,
+      filesWritten: [...input.filesWritten],
+      dispatch: input.dispatch,
+      verification: input.verification,
+      commit: input.commit,
+      rollback: rollbackReport,
+    };
+    progress('accept', 'completed', leadAgentId);
+    audit(
+      'v6.accept',
+      {
+        status: 'completed',
+        files: report.filesWritten,
+        verificationRan: true,
+        steps: input.verification.steps.length,
+        method: input.commit.method,
+      },
+      ticket.titleEn,
+    );
+    emitEvent({
+      type: 'v6.ticket_complete',
+      planId: plan.id,
+      blueprintId: blueprint.id,
+      ticketId: ticket.id,
+      ticketIndex,
+      ticketCount,
+      passed: true,
+      accepted: true,
+      rolledBack: false,
+      verificationRan: true,
+      filesWritten: report.filesWritten,
+      at: new Date().toISOString(),
+    });
+    audit(
+      'v6.ticket_complete',
+      {
+        passed: true,
+        accepted: true,
+        rolledBack: false,
+        verificationRan: true,
+        filesWritten: report.filesWritten.length,
+        durationMs,
+      },
+      ticket.titleEn,
+    );
+    return report;
+  };
+
+  const noCommit: V6CommitReport = {
+    attempted: false,
+    committed: false,
+    files: [],
+    method: 'atomic-temp-rename',
+    durationMs: 0,
+  };
+
+  try {
+    const createdAt = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-v6-sandbox-'));
+    sandboxDir = assertSafeCommercialTarget(createdAt, {
+      allowedRoots: uniqueWorkspaceRoots(baseRoots, path.resolve(os.tmpdir())),
+    });
+    cloneWorkspace(realWorkspace, sandboxDir);
+    const sandboxRoots = uniqueWorkspaceRoots(baseRoots, path.resolve(os.tmpdir()));
+    const sandboxWorkspace = sandboxDir;
+
+    const dispatchDeps: FleetDispatchDeps = {
+      ...(deps.synthesize ? { synthesize: deps.synthesize } : {}),
+      ...(deps.resolveModel ? { resolveModel: deps.resolveModel } : {}),
+      audit: (entry) => {
+        deps.audit?.(entry);
+      },
+      onEvent: (event) => {
+        deps.onEvent?.(event);
+      },
+      onPhase: (phaseEvent: FleetPhaseEvent) => {
+        const phase: V6ProgressPhase =
+          phaseEvent.phase === 'local_generation' ? 'local_generation' : 'security_syntax_gates';
+        emitEvent({
+          type: 'v6.ticket_progress',
+          planId: plan.id,
+          blueprintId: blueprint.id,
+          ticketId: ticket.id,
+          ticketIndex,
+          ticketCount,
+          phase,
+          status: phaseEvent.status,
+          percent: progressPercent(phase, phaseEvent.status),
+          agentId: phaseEvent.agentId,
+          at: new Date().toISOString(),
+        });
+        if (phaseEvent.status !== 'running') {
+          audit(
+            phase === 'local_generation' ? 'v6.local_generation' : 'v6.security_syntax_gates',
+            {
+              status: phaseEvent.status,
+              phase,
+              agentId: phaseEvent.agentId,
+              stageIndex: phaseEvent.stageIndex,
+            },
+          );
+        }
+      },
+    };
+
+    let dispatch: FleetDispatchReport;
+    try {
+      dispatch = await dispatchFleetMission({
+        plan: routing.fleetPlan,
+        mode: 'implement',
+        workspaceDir: sandboxWorkspace,
+        targetFiles: ticket.files,
+        maxStages: 1,
+        allowedRoots: sandboxRoots,
+        ...(options.dispatchTimeoutMs !== undefined ? { timeoutMs: options.dispatchTimeoutMs } : {}),
+        ...(options.signal ? { signal: options.signal } : {}),
+        deps: dispatchDeps,
+      });
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      const now = new Date().toISOString();
+      dispatch = {
+        contract: FLEET_CONTRACT_VERSION,
+        planId: routing.fleetPlan.id,
+        mode: 'implement',
+        workspaceDir: sandboxWorkspace,
+        startedAt: now,
+        finishedAt: now,
+        stages: [],
+        filesWritten: [],
+        passed: false,
+        verificationRan: false,
+        errorCode: 'DISPATCH_FAILED',
+        errorDetail: detail.slice(0, 800),
+      };
+    }
+
+    if (!dispatch.passed) {
+      const errorCode = dispatch.errorCode || 'DISPATCH_FAILED';
+      const errorDetail = dispatch.errorDetail || 'fleet dispatch failed before deterministic verification';
+      const skippedVerification: DeterministicVerificationReport = {
+        ran: false,
+        passed: false,
+        command: blueprint.testCommand,
+        steps: [],
+        durationMs: 0,
+        summary: `Skipped: fleet dispatch failed (${errorCode}) before deterministic verification.`,
+        errorDetail: errorDetail.slice(0, 2_000),
+      };
+      audit(
+        'v6.verification',
+        {
+          ran: false,
+          passed: false,
+          skipped: true,
+          steps: 0,
+          errorCode,
+          durationMs: 0,
+        },
+        errorDetail,
+      );
+      return finishRollback({
+        errorCode,
+        errorDetail,
+        dispatch,
+        verification: skippedVerification,
+        commit: noCommit,
+        restoredFiles: [],
+        workspaceUnchanged: true,
+      });
+    }
+
+    progress('deterministic_verification', 'running', leadAgentId);
+    const verificationStarted = performance.now();
+    let verification: DeterministicVerificationReport;
+    try {
+      verification = await runDeterministicVerification({
+        workspaceDir: sandboxWorkspace,
+        blueprint,
+        targetFiles: ticket.files,
+        ...(options.signal ? { signal: options.signal } : {}),
+        ...(options.verificationTimeoutMs !== undefined ? { timeoutMs: options.verificationTimeoutMs } : {}),
+        ...(options.verificationEnv ? { env: options.verificationEnv } : {}),
+      });
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      verification = {
+        ran: true,
+        passed: false,
+        command: blueprint.testCommand,
+        steps: [],
+        durationMs: round2(performance.now() - verificationStarted),
+        summary: detail,
+        errorCode: 'VERIFICATION_FAILED',
+        errorDetail: detail,
+      };
+    }
+
+    if (!verification.passed) {
+      const errorCode = verification.errorCode || 'VERIFICATION_FAILED';
+      const errorDetail = verification.errorDetail || verification.summary;
+      progress('deterministic_verification', 'failed', leadAgentId);
+      audit(
+        'v6.verification',
+        {
+          ran: verification.ran,
+          passed: false,
+          skipped: false,
+          steps: verification.steps.length,
+          failedStep: verification.steps.find((step) => !step.passed)?.id ?? null,
+          errorCode,
+          durationMs: verification.durationMs,
+        },
+        errorDetail,
+      );
+      return finishRollback({
+        errorCode,
+        errorDetail,
+        dispatch,
+        verification,
+        commit: noCommit,
+        restoredFiles: [],
+        workspaceUnchanged: true,
+      });
+    }
+
+    progress('deterministic_verification', 'completed', leadAgentId);
+    audit(
+      'v6.verification',
+      {
+        ran: true,
+        passed: true,
+        skipped: false,
+        steps: verification.steps.length,
+        failedStep: null,
+        errorCode: null,
+        durationMs: verification.durationMs,
+      },
+      verification.summary,
+    );
+
+    const commitOutcome = commitAcceptedFiles(
+      realWorkspace,
+      sandboxWorkspace,
+      ticket.files,
+      dispatch.filesWritten,
+    );
+    const commitReport: V6CommitReport = {
+      attempted: true,
+      committed: commitOutcome.committed,
+      files: commitOutcome.committed ? commitOutcome.files : [],
+      method: 'atomic-temp-rename',
+      durationMs: commitOutcome.durationMs,
+      ...(commitOutcome.errorCode ? { errorCode: commitOutcome.errorCode } : {}),
+      ...(commitOutcome.errorDetail ? { errorDetail: commitOutcome.errorDetail.slice(0, 2_000) } : {}),
+    };
+    if (!commitOutcome.committed) {
+      const errorCode = commitOutcome.errorCode || 'COMMIT_FAILED';
+      const errorDetail = commitOutcome.errorDetail || 'atomic commit failed';
+      return finishRollback({
+        errorCode,
+        errorDetail,
+        dispatch,
+        verification,
+        commit: commitReport,
+        restoredFiles: commitOutcome.restoredFiles,
+        workspaceUnchanged: commitOutcome.workspaceUnchanged,
+        ...(commitOutcome.rollbackErrorDetail ? { rollbackErrorDetail: commitOutcome.rollbackErrorDetail } : {}),
+      });
+    }
+
+    return finishAccept({
+      dispatch,
+      verification,
+      commit: commitReport,
+      filesWritten: commitOutcome.files,
+    });
+  } finally {
+    removeSandbox();
+  }
+}
+
+/* ------------------------------- public API -------------------------------- */
+
+/**
+ * Executes one decomposed micro-ticket end-to-end. Time O(workspace clone +
+ * model latency + verification steps); space O(workspace size + report).
+ */
+export async function executeV6Ticket(params: ExecuteV6TicketParams): Promise<V6TicketExecutionReport> {
+  const baseRoots = workspaceRoots(params.allowedRoots);
+  const realWorkspace = resolveRealWorkspace(params.workspaceDir, baseRoots);
+  const prep = prepareTicketContext(realWorkspace, baseRoots, params);
+  return runPreparedTicket(prep, {
+    dispatchTimeoutMs: params.dispatchTimeoutMs,
+    verificationTimeoutMs: params.verificationTimeoutMs,
+    verificationEnv: params.deps?.verificationEnv,
+    signal: params.signal,
+    deps: params.deps,
+  });
+}
+
+/**
+ * Executes the decomposed plan sequentially. Every ticket's target files are
+ * verified to exist in the real workspace before any model invocation. The
+ * batch stops on the first failed ticket while preserving prior accepted commits.
+ */
+export async function executeV6Batch(params: ExecuteV6BatchParams): Promise<V6BatchExecutionReport> {
+  const baseRoots = workspaceRoots(params.allowedRoots);
+  const realWorkspace = resolveRealWorkspace(params.workspaceDir, baseRoots);
+  const { blueprint, plan } = preparePlan(params, true);
+
+  // Validate all tickets' target files before any model invocation.
+  for (const ticket of plan.tickets) {
+    assertTicketTargetsExist(realWorkspace, ticket);
+  }
+  // Deterministic routing preflight: fail closed before starting if any ticket
+  // cannot be routed to an implementable specialist.
+  for (const ticket of plan.tickets) {
+    try {
+      resolveTicketRouting({ blueprint, ticket, brief: plan.brief, targetLang: plan.targetLang });
+    } catch (err) {
+      if (err instanceof V6PipelineError) throw err;
+      throw new V6PipelineError('ROUTING_FAILED', err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  const startedAt = new Date().toISOString();
+  const startedClock = performance.now();
+  const reports: V6TicketExecutionReport[] = [];
+  const ticketOptions: RunTicketOptions = {
+    dispatchTimeoutMs: params.dispatchTimeoutMs,
+    verificationTimeoutMs: params.verificationTimeoutMs,
+    verificationEnv: params.deps?.verificationEnv,
+    signal: params.signal,
+    deps: params.deps,
+  };
+
+  for (let index = 0; index < plan.tickets.length; index += 1) {
+    const prep: PreparedTicket = {
+      blueprint,
+      plan,
+      ticket: plan.tickets[index],
+      ticketIndex: index,
+      realWorkspace,
+      baseRoots,
+    };
+    const report = await runPreparedTicket(prep, ticketOptions);
+    reports.push(report);
+    if (!report.passed) break;
+  }
+
+  const totalTickets = plan.tickets.length;
+  const executedTickets = reports.length;
+  const acceptedTickets = reports.filter((report) => report.accepted).length;
+  const rolledBackTickets = reports.filter((report) => report.rolledBack).length;
+  const passed = executedTickets === totalTickets && acceptedTickets === totalTickets && reports.every((report) => report.passed);
+  const filesWritten = [...new Set(reports.filter((report) => report.accepted).flatMap((report) => report.filesWritten))].sort();
+  const failed = reports.find((report) => !report.passed);
+  const errorCode = passed ? undefined : failed?.errorCode || 'V6_BATCH_INCOMPLETE';
+  const errorDetail = passed
+    ? undefined
+    : failed?.errorDetail || `batch stopped after ${executedTickets} of ${totalTickets} tickets`;
+  const finishedAt = new Date().toISOString();
+  const batchReport: V6BatchExecutionReport = {
+    contract: V6_PIPELINE_CONTRACT,
+    kind: 'batch',
+    planId: plan.id,
+    blueprintId: blueprint.id,
+    workspaceDir: realWorkspace,
+    startedAt,
+    finishedAt,
+    durationMs: round2(performance.now() - startedClock),
+    totalTickets,
+    executedTickets,
+    acceptedTickets,
+    rolledBackTickets,
+    passed,
+    verificationRan: passed,
+    filesWritten,
+    tickets: reports,
+    ...(errorCode ? { errorCode } : {}),
+    ...(errorDetail ? { errorDetail: errorDetail.slice(0, 2_000) } : {}),
+  };
+
+  params.deps?.onEvent?.({
+    type: 'v6.batch_complete',
+    planId: plan.id,
+    blueprintId: blueprint.id,
+    totalTickets,
+    executedTickets,
+    acceptedTickets,
+    rolledBackTickets,
+    passed,
+    verificationRan: passed,
+    ...(errorCode ? { errorCode } : {}),
+    at: finishedAt,
+  });
+  params.deps?.audit?.({
+    action: 'v6.batch_complete',
+    target: plan.id,
+    outcome: {
+      passed,
+      totalTickets,
+      executedTickets,
+      acceptedTickets,
+      rolledBackTickets,
+      verificationRan: passed,
+      filesWritten: filesWritten.length,
+      errorCode: errorCode ?? null,
+    },
+    ...(errorDetail ? { detail: errorDetail.slice(0, 800) } : {}),
+  });
+  return batchReport;
+}

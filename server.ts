@@ -133,6 +133,7 @@ import {
 } from './src/lib/security/audit_ledger';
 import {
   CommercialSecurityError as BlueprintSecurityError,
+  defaultCommercialWorkspaceRoots,
   getCommercialBlueprint,
   listCommercialBlueprints,
   materializeBlueprint,
@@ -148,10 +149,18 @@ import {
   type CommercialUrgency,
 } from './src/lib/commercial/proposal_engine';
 import {
+  executeV6Batch,
+  executeV6Ticket,
+  V6PipelineError,
+  type V6PipelineDeps,
+  type V6PipelineEvent,
+} from './src/lib/orchestrator/v6_pipeline';
+import {
   FLEET_CONTRACT_VERSION,
   fleetCatalogIssues,
   getFleetCoverage,
   listFleetAgents,
+  type FleetAgent,
 } from './src/lib/fleet/agent_roster';
 import {
   ALGORITHM_FAMILIES,
@@ -1085,7 +1094,8 @@ async function startServer() {
     p.startsWith('/api/projects') ||
     p.startsWith('/api/voice/') ||
     p.startsWith('/api/solutions/generate') ||
-    p.startsWith('/api/fleet/dispatch');
+    p.startsWith('/api/fleet/dispatch') ||
+    p.startsWith('/api/v6/');
 
   app.use((req, res, next) => {
     if (!limitedPath(req.path)) {
@@ -2253,6 +2263,90 @@ code{background:#020617;padding:2px 6px;border-radius:4px;color:#38bdf8}</style>
       res.status(known ? 400 : 500).json({
         code: known ? (err as FleetDispatchError | BlueprintSecurityError).code : 'FLEET_DISPATCH_FAILED',
         error: err instanceof Error ? err.message : 'تعذر تنفيذ مهمة الفرقة.',
+      });
+    }
+  });
+
+  // v6 Part 3: End-to-end commercial factory + specialist fleet orchestrator.
+  // Enforces confined workspace roots, isolated sandbox clone, deterministic OS
+  // verification, atomic commit/rollback, work_order SSE events and audit ledger.
+  const buildV6Deps = (): V6PipelineDeps => ({
+    resolveModel: (agent: FleetAgent) => {
+      const options = brainInferenceOptions(agent.brainRole);
+      return {
+        model: resolveBrainModel(agent.brainRole, installedBrains),
+        numCtx: options.numCtx,
+        numPredict: options.numPredict,
+      };
+    },
+    audit: (entry) => {
+      recordAudit(entry.action, entry.target, entry.outcome, entry.detail);
+    },
+    onEvent: (event: V6PipelineEvent) => {
+      studioEvents.publish('work_order', event);
+    },
+  });
+
+  app.post('/api/v6/execute-ticket', async (req, res) => {
+    try {
+      const body = req.body;
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        res.status(400).json({ code: 'INVALID_PAYLOAD', error: 'مطلوب كائن JSON صالح لتنفيذ التذكرة.' });
+        return;
+      }
+      const report = await executeV6Ticket({
+        blueprintId: body.blueprintId !== undefined ? String(body.blueprintId) : undefined,
+        brief: body.brief !== undefined ? String(body.brief) : undefined,
+        targetLang: body.targetLang !== undefined ? String(body.targetLang) : undefined,
+        workspaceDir: body.workspaceDir !== undefined ? String(body.workspaceDir) : undefined,
+        ticketId: body.ticketId !== undefined ? String(body.ticketId) : undefined,
+        plan: body.plan,
+        ticket: body.ticket,
+        allowedRoots: defaultCommercialWorkspaceRoots(),
+        dispatchTimeoutMs: body.dispatchTimeoutMs !== undefined ? Number(body.dispatchTimeoutMs) : undefined,
+        verificationTimeoutMs: body.verificationTimeoutMs !== undefined ? Number(body.verificationTimeoutMs) : undefined,
+        deps: buildV6Deps(),
+      });
+      res.json({ report });
+    } catch (err) {
+      const known =
+        err instanceof V6PipelineError ||
+        err instanceof BlueprintSecurityError ||
+        err instanceof FleetDispatchError;
+      res.status(known ? 400 : 500).json({
+        code: known ? (err as V6PipelineError | BlueprintSecurityError | FleetDispatchError).code : 'V6_EXECUTE_TICKET_FAILED',
+        error: err instanceof Error ? err.message : 'تعذر تنفيذ التذكرة عبر خط إنتاج v6.',
+      });
+    }
+  });
+
+  app.post('/api/v6/execute-batch', async (req, res) => {
+    try {
+      const body = req.body;
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        res.status(400).json({ code: 'INVALID_PAYLOAD', error: 'مطلوب كائن JSON صالح لتنفيذ الدفعة.' });
+        return;
+      }
+      const report = await executeV6Batch({
+        blueprintId: body.blueprintId !== undefined ? String(body.blueprintId) : undefined,
+        brief: body.brief !== undefined ? String(body.brief) : undefined,
+        targetLang: body.targetLang !== undefined ? String(body.targetLang) : undefined,
+        workspaceDir: body.workspaceDir !== undefined ? String(body.workspaceDir) : undefined,
+        plan: body.plan,
+        allowedRoots: defaultCommercialWorkspaceRoots(),
+        dispatchTimeoutMs: body.dispatchTimeoutMs !== undefined ? Number(body.dispatchTimeoutMs) : undefined,
+        verificationTimeoutMs: body.verificationTimeoutMs !== undefined ? Number(body.verificationTimeoutMs) : undefined,
+        deps: buildV6Deps(),
+      });
+      res.json({ report });
+    } catch (err) {
+      const known =
+        err instanceof V6PipelineError ||
+        err instanceof BlueprintSecurityError ||
+        err instanceof FleetDispatchError;
+      res.status(known ? 400 : 500).json({
+        code: known ? (err as V6PipelineError | BlueprintSecurityError | FleetDispatchError).code : 'V6_EXECUTE_BATCH_FAILED',
+        error: err instanceof Error ? err.message : 'تعذر تنفيذ الدفعة عبر خط إنتاج v6.',
       });
     }
   });
