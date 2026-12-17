@@ -580,3 +580,25 @@ test('buildStandaloneTarget generates Crystal shard.yml and src/main.cr offline'
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates V v.mod and src/main.v offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-v-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'v-worker',
+        kind: 'program',
+        idea: 'Offline V fast local build stub',
+        languages: ['V'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'v_app', 'v.mod')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'v_app', 'src', 'main.v')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

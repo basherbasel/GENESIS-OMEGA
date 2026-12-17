@@ -885,6 +885,37 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('v') || langs.has('vlang')) {
+    const pkgName = safeName.replace(/[^a-z0-9_]/gi, '_').toLowerCase();
+    artifacts.push({
+      path: 'v_app/v.mod',
+      language: 'V',
+      code: [
+        'Module {',
+        `\tname: '${pkgName || 'omega_app'}'`,
+        "\tdescription: 'Offline local V runtime stub'",
+        "\tversion: '0.1.0'",
+        "\tlicense: 'MIT'",
+        '\tdependencies: []',
+        '}',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'v_app/src/main.v',
+      language: 'V',
+      code: [
+        'module main',
+        '',
+        'fn main() {',
+        `\tservice := '${safeName}'`,
+        '\tprintln(\'{"service":"\' + service + \'","lang":"v","mode":"offline"}\')',
+        '}',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -951,6 +982,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 

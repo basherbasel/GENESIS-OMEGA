@@ -103,6 +103,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => ['crystal', 'cr'].includes(l.toLowerCase()))) {
     plannedOutputs.push('crystal_app/shard.yml', 'crystal_app/src/main.cr');
   }
+  if (langs.some((l) => ['v', 'vlang'].includes(l.toLowerCase()))) {
+    plannedOutputs.push('v_app/v.mod', 'v_app/src/main.v');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -123,6 +126,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 
