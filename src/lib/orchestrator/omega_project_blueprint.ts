@@ -88,6 +88,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => ['clojure', 'clj'].includes(l.toLowerCase()))) {
     plannedOutputs.push('clojure_app/deps.edn', 'clojure_app/src/core.clj');
   }
+  if (langs.some((l) => ['perl', 'pl'].includes(l.toLowerCase()))) {
+    plannedOutputs.push('perl_app/cpanfile', 'perl_app/main.pl');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -108,6 +111,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 

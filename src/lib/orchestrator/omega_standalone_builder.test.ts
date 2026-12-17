@@ -491,3 +491,25 @@ test('buildStandaloneTarget generates Clojure deps.edn and src/core.clj offline'
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Perl cpanfile and main.pl offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-perl-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'perl-worker',
+        kind: 'program',
+        idea: 'Offline Perl text-processing stub',
+        languages: ['Perl'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'perl_app', 'cpanfile')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'perl_app', 'main.pl')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

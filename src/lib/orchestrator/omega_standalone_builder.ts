@@ -752,6 +752,31 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('perl') || langs.has('pl')) {
+    artifacts.push({
+      path: 'perl_app/cpanfile',
+      language: 'Perl',
+      code: [
+        `# Offline local Perl runtime stub for ${safeName}`,
+        "requires 'perl', '5.032';",
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'perl_app/main.pl',
+      language: 'Perl',
+      code: [
+        '#!/usr/bin/env perl',
+        'use strict;',
+        'use warnings;',
+        '',
+        `my $service = "${safeName}";`,
+        'print "{\\"service\\":\\"$service\\",\\"lang\\":\\"perl\\",\\"mode\\":\\"offline\\"}\\n";',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -818,6 +843,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 
