@@ -1192,6 +1192,40 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('solidity') || langs.has('sol')) {
+    artifacts.push({
+      path: 'solidity_app/foundry.toml',
+      language: 'TOML',
+      code: [
+        '[profile.default]',
+        'src = "src"',
+        'out = "out"',
+        'libs = ["lib"]',
+        'solc_version = "0.8.24"',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'solidity_app/src/OmegaApp.sol',
+      language: 'Solidity',
+      code: [
+        '// SPDX-License-Identifier: MIT',
+        'pragma solidity ^0.8.24;',
+        '',
+        'contract OmegaApp {',
+        `    string public constant SERVICE = "${safeName}";`,
+        '    string public constant LANG = "solidity";',
+        '    string public constant MODE = "offline";',
+        '',
+        '    function status() external pure returns (string memory) {',
+        `        return '{"service":"${safeName}","lang":"solidity","mode":"offline"}';`,
+        '    }',
+        '}',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -1258,6 +1292,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 
