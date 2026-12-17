@@ -7,28 +7,29 @@
 | المنصة | الآلية | ما يُقيَّد فعلياً |
 | --- | --- | --- |
 | Windows | Job Object عبر مشرف PowerShell (`KILL_ON_JOB_CLOSE` + `CREATE_BREAKAWAY_FROM_JOB`) | عمر العمليات وشجرتها فقط؛ **لا** يقيّد الملفات أو الشبكة |
-| Linux | `bwrap`: `--ro-bind / /`، ربط كتابة للـ workspace، `/tmp` خاص، `--unshare-net/pid/ipc/uts`، `--die-with-parent` | الكتابة خارج الـ workspace، الشبكة، وPID/IPC/UTS؛ **لا** يقيّد القراءة |
+| Linux | `bwrap`: `--ro-bind / /`، ربط كتابة للـ workspace، `/tmp` خاص، `--unshare-pid/ipc/uts`، `--die-with-parent`، و`--unshare-net` في وضع `network: 'isolated'` فقط | الكتابة خارج الـ workspace، الشبكة (افتراضياً)، وPID/IPC/UTS؛ **لا** يقيّد القراءة |
 | macOS | `sandbox-exec` بملف Seatbelt `(deny default)` | الكتابة خارج الـ workspace و`/dev/null`؛ **لا** يقيّد القراءة أو الشبكة |
 
 ## قيود معروفة ومقبولة مؤقتاً
 
 ### 1. الشبكة على macOS
 
-`buildSeatbeltProfile` يضمّن `(allow network*)`، أي أن الكود المولَّد على macOS يستطيع الاتصال بالشبكة بحرية، بعكس Linux الذي يستخدم `--unshare-net`. هذا استثناء مؤقت موثق؛ قبل الاعتماد الإنتاجي يجب تقييد القواعد أو تعطيل الشبكة كلياً إذا لم تكن المعاينة الحيّة تحتاجها.
+`buildSeatbeltProfile` يضمّن `(allow network*)`، أي أن الكود المولَّد على macOS يستطيع الاتصال بالشبكة بحرية، بعكس Linux الذي يستخدم `--unshare-net` في الوضع الافتراضي `isolated`. هذا استثناء مؤقت موثق؛ قبل الاعتماد الإنتاجي يجب تقييد القواعد أو تعطيل الشبكة كلياً إذا لم تكن المعاينة الحيّة تحتاجها.
 
 ### 2. قراءة نظام ملفات المضيف
 
 `--ro-bind / /` على Linux و`(allow file-read*)` على macOS يتيحان قراءة كل ما يستطيعه المستخدم، بما في ذلك `~/.ssh` و`.env`. الكتابة مقيدة، لكن القراءة ليست كذلك، لذا يمكن لكود غير موثوق تسريب أسرار. البديل المستقبلي: حجب `$HOME` عبر `--tmpfs`، وقصر الربط على مسارات سلاسل الأدوات (`/usr`, `/bin`, `/lib*`, `/etc` المحدد)، وتضييق قواعد القراءة في Seatbelt.
 
-### 3. تعارض `--unshare-net` مع المعاينة الحيّة على Linux
+### 3. وضع الشبكة والمعاينة الحيّة على Linux
 
-`sandbox_runner.ts` يشغّل الخادم المولَّد ثم يستدعيه المضيف على `http://127.0.0.1:<port>`. داخل network namespace منفصل، واجهة loopback مختلفة وغير قابلة للوصول من المضيف، لذلك سيفشل اختبار `omega.test.ts` للتكامل على Linux في وضع CI الصارم. هذا تعارض تصميمي بين عزل الشبكة والمعاينة المحلية، وليس خللاً في `bwrap`. الخيارات المطروحة:
+`sandbox_runner.ts` يشغّل الخادم المولَّد ثم يستدعيه المضيف على `http://127.0.0.1:<port>`. داخل network namespace منفصل، واجهة loopback مختلفة وغير قابلة للوصول من المضيف.
 
-1. إضافة معامل `network: 'isolated' | 'host'` إلى `spawnIsolated`، واستخدام `host` لمسار المعاينة فقط.
-2. إزالة `--unshare-net` من مسار المعاينة مع إبقائه لمسارات التحقق.
-3. إبقاء العزل واستبدال الاستدعاء المباشر بوكيل أو إعادة توجيه منفذ.
+الحل المنفَّذ: يضيف `spawnIsolated` و`buildBubblewrapArgs` معاملاً صريحاً `network: 'isolated' | 'host'`، والافتراضي `'isolated'`، وأي قيمة أخرى ترمي `SANDBOX_UNAVAILABLE` قبل أي تشغيل:
 
-لم يُحسم الخيار بعد، ويجب حسمه قبل اعتبار مسار Linux جاهزاً.
+- `'isolated'` يضيف `--unshare-net` على Linux.
+- `'host'` يحذفه، وتستخدمه `sandbox_runner` للمعاينة الحيّة صراحةً، فيشارك الخادم شبكة المضيف ويستطيع الاتصال الصادر أو بخدمات `localhost` الأخرى، مع بقاء عزل الكتابة وPID/IPC/UTS.
+
+**مهم:** هذا المعامل يُغيّر سلوك Linux (`bwrap`) فقط حالياً. macOS يستخدم `sandbox-exec` بملف Seatbelt يضمّن `(allow network*)` بغض النظر عن القيمة، وتشديده مؤجل حتى أول تشغيل أخضر على `macos-latest`.
 
 ### 4. اعتماد macOS على `sandbox-exec` المهجور
 
@@ -40,7 +41,7 @@ Apple تعتبر `sandbox-exec` واجهة مهجورة وقد تزيلها في
 
 ## حالة التحقق
 
-- Windows: `npm test` يغطي Job Object وe2e الخادم الحقيقي (آخر تشغيل: 290 نجاح / 0 إخفاق / 4 متخطّاة).
+- Windows: `npm test` يغطي Job Object وe2e الخادم الحقيقي (آخر تشغيل: 291 نجاح / 0 إخفاق / 4 متخطّاة من 295).
 - Linux/macOS: `.github/workflows/ci.yml` يثبّت `bubblewrap` ويشغّل probe صريحاً، ويضيف مهمة `macos-latest` لاختبار `sandbox-exec`.
 - `os_sandbox.test.ts` يؤكد توفر العزل ويفشل بدل التخطي الصامت عند `OMEGA_REQUIRE_SANDBOX_E2E=1`.
 - `omega.test.ts` يفشل بدل التخطي الصامت عند `SANDBOX_UNAVAILABLE` في الوضع الصارم.

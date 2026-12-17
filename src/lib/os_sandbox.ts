@@ -119,22 +119,47 @@ function resolveSandboxWorkspace(workspaceDir: string): string {
   return resolved;
 }
 
+/** Network namespace policy for isolated spawns. */
+export type SandboxNetworkMode = 'isolated' | 'host';
+
+/**
+ * Validates the requested network mode before any process is spawned.
+ * Anything outside the two supported values fails closed.
+ */
+function resolveNetworkMode(network: SandboxNetworkMode | undefined): SandboxNetworkMode {
+  if (network === undefined) return 'isolated';
+  if (network !== 'isolated' && network !== 'host') {
+    throw new SandboxUnavailableError(`unsupported sandbox network mode: ${String(network)}`);
+  }
+  return network;
+}
+
 /**
  * Builds the bubblewrap argv for one isolated process.
  *
  * `--ro-bind / /` exposes the host runtime read-only; the workspace is then
  * re-bound read-write at the same absolute path, `/tmp` gets a private tmpfs,
- * and network/PID/IPC/UTS namespaces are unshared. `--die-with-parent` and
- * `--new-session` stop descendants outliving the wrapper or injecting terminal
- * input. The trailing `--` keeps executable arguments out of bwrap's parser.
+ * and PID/IPC/UTS namespaces are unshared. `network: 'isolated'` (the default)
+ * additionally adds `--unshare-net`; `network: 'host'` keeps the host network
+ * namespace so live-preview servers stay reachable from host loopback. Network
+ * isolation is currently enforced on Linux only — the macOS Seatbelt profile
+ * still allows network access. `--die-with-parent` and `--new-session` stop
+ * descendants outliving the wrapper or injecting terminal input. The trailing
+ * `--` keeps executable arguments out of bwrap's parser.
  */
-export function buildBubblewrapArgs(workspaceDir: string, exe: string, args: string[]): string[] {
+export function buildBubblewrapArgs(
+  workspaceDir: string,
+  exe: string,
+  args: string[],
+  options: { network?: SandboxNetworkMode } = {},
+): string[] {
   if (!exe || !exe.trim()) throw new SandboxUnavailableError('sandbox executable path is required');
   const workspace = resolveSandboxWorkspace(workspaceDir);
+  const network = resolveNetworkMode(options.network);
   return [
     '--die-with-parent',
     '--new-session',
-    '--unshare-net',
+    ...(network === 'isolated' ? ['--unshare-net'] : []),
     '--unshare-pid',
     '--unshare-ipc',
     '--unshare-uts',
@@ -287,6 +312,7 @@ async function spawnPosixIsolated(
   args: string[],
   cwd: string,
   env: NodeJS.ProcessEnv,
+  options: { network?: SandboxNetworkMode } = {},
 ): Promise<IsolatedProcess> {
   const rawCwd = String(cwd || '').trim();
   if (!rawCwd) throw new SandboxUnavailableError('working directory is required for isolated spawn');
@@ -312,9 +338,9 @@ async function spawnPosixIsolated(
   try {
     if (kind === 'bubblewrap') {
       command = 'bwrap';
-      spawnArgs = buildBubblewrapArgs(realCwd, exe, args);
+      spawnArgs = buildBubblewrapArgs(realCwd, exe, args, options);
       // Probe the real namespace/bind setup before launching generated code.
-      const probe = spawnSync(command, buildBubblewrapArgs(realCwd, process.execPath, ['-e', '0']), {
+      const probe = spawnSync(command, buildBubblewrapArgs(realCwd, process.execPath, ['-e', '0'], options), {
         encoding: 'utf8',
         timeout: 8000,
         env,
@@ -401,16 +427,23 @@ async function spawnPosixIsolated(
  * escape or outlive it. Linux/macOS: bubblewrap/sandbox-exec wrap the child
  * (after a real startup probe) and the returned supervisor handle kills the
  * entire process group/tree.
+ *
+ * `options.network` defaults to `'isolated'` and currently only affects Linux
+ * `bwrap` (`--unshare-net`); the macOS Seatbelt profile still allows network
+ * access regardless of this value, and Windows Job Objects do not isolate the
+ * network at all. Invalid values fail closed before any spawn.
  */
 export async function spawnIsolated(
   exe: string,
   args: string[],
   cwd: string,
   env: NodeJS.ProcessEnv,
+  options: { network?: SandboxNetworkMode } = {},
 ): Promise<IsolatedProcess> {
+  const network = resolveNetworkMode(options.network);
   const detection = assertSandboxAvailable();
   if (detection.kind === 'bubblewrap' || detection.kind === 'sandbox-exec') {
-    return spawnPosixIsolated(detection.kind, exe, args, cwd, env);
+    return spawnPosixIsolated(detection.kind, exe, args, cwd, env, { network });
   }
   if (process.platform !== 'win32') {
     throw new SandboxUnavailableError('Windows Job Object isolation is only available on Windows');

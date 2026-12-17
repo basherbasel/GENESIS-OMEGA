@@ -74,7 +74,11 @@ test('bubblewrap args confine writes to the workspace and unshare namespaces', (
 
   const chdirIdx = args.indexOf('--chdir');
   assert.equal(args[chdirIdx + 1], workspace);
-  assert.ok(args.includes('--unshare-net'));
+  assert.ok(args.includes('--unshare-net'), 'default mode must isolate the network');
+  assert.ok(
+    buildBubblewrapArgs(workspace, exe, [], { network: 'isolated' }).includes('--unshare-net'),
+    'explicit isolated mode must keep --unshare-net',
+  );
   assert.ok(args.includes('--unshare-pid'));
   assert.ok(args.includes('--new-session'));
   assert.ok(args.includes('--die-with-parent'));
@@ -86,6 +90,33 @@ test('bubblewrap args confine writes to the workspace and unshare namespaces', (
   const sep = args.indexOf('--');
   assert.ok(sep > bindIdx);
   assert.deepEqual(args.slice(sep + 1), [exe, '-e', 'console.log(1)', '; rm -rf /']);
+});
+
+test('bubblewrap host network mode drops --unshare-net but keeps the other confinement', async () => {
+  const workspace = path.resolve(os.tmpdir(), 'omega-bwrap-host-ws');
+  const args = buildBubblewrapArgs(workspace, '/usr/bin/node', ['-e', '0'], { network: 'host' });
+
+  assert.ok(!args.includes('--unshare-net'), 'host mode must share the host network namespace');
+  for (const flag of ['--unshare-pid', '--unshare-ipc', '--unshare-uts', '--die-with-parent', '--new-session']) {
+    assert.ok(args.includes(flag), `host mode must keep ${flag}`);
+  }
+  const roIdx = args.indexOf('--ro-bind');
+  const tmpfsIdx = args.indexOf('--tmpfs');
+  const bindIdx = args.indexOf('--bind');
+  assert.ok(roIdx >= 0, 'host mode must keep the read-only host root');
+  assert.ok(tmpfsIdx > roIdx, 'private /tmp must follow the read-only root');
+  assert.ok(bindIdx > tmpfsIdx, 'workspace bind must follow the private /tmp tmpfs');
+
+  const isUnavailable = (err: unknown) =>
+    err instanceof SandboxUnavailableError && err.code === 'SANDBOX_UNAVAILABLE';
+  assert.throws(
+    () => buildBubblewrapArgs(workspace, '/bin/true', [], { network: 'bogus' as never }),
+    isUnavailable,
+  );
+  await assert.rejects(
+    spawnIsolated(process.execPath, ['-e', '0'], process.cwd(), { ...process.env }, { network: 'bogus' as never }),
+    isUnavailable,
+  );
 });
 
 test('workspace builders reject empty paths and filesystem roots with SANDBOX_UNAVAILABLE', () => {
