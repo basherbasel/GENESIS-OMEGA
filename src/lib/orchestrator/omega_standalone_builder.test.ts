@@ -668,3 +668,25 @@ test('buildStandaloneTarget generates Gleam gleam.toml and src/main.gleam offlin
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Ada GPR project and src/main.adb offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-ada-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'ada-worker',
+        kind: 'program',
+        idea: 'Offline Ada reliable systems stub',
+        languages: ['Ada'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'ada_app', 'omega_app.gpr')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'ada_app', 'src', 'main.adb')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

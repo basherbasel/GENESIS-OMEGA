@@ -1010,6 +1010,34 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('ada') || langs.has('adb')) {
+    artifacts.push({
+      path: 'ada_app/omega_app.gpr',
+      language: 'Ada',
+      code: [
+        'project Omega_App is',
+        '   for Source_Dirs use ("src");',
+        '   for Object_Dir use "obj";',
+        '   for Main use ("main.adb");',
+        'end Omega_App;',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'ada_app/src/main.adb',
+      language: 'Ada',
+      code: [
+        'with Ada.Text_IO;',
+        '',
+        'procedure Main is',
+        'begin',
+        `   Ada.Text_IO.Put_Line ("{""service"":""${safeName}"",""lang"":""ada"",""mode"":""offline""}");`,
+        'end Main;',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -1076,6 +1104,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 
