@@ -1316,6 +1316,33 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('racket') || langs.has('rkt')) {
+    const pkgName = safeName.replace(/[^a-z0-9_-]/gi, '-').toLowerCase();
+    artifacts.push({
+      path: 'racket_app/info.rkt',
+      language: 'Racket',
+      code: [
+        '#lang info',
+        `(define collection "${pkgName || 'omega-app'}")`,
+        '(define deps \'("base"))',
+        '(define version "0.1.0")',
+        '(define pkg-desc "Offline local Racket runtime stub")',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'racket_app/main.rkt',
+      language: 'Racket',
+      code: [
+        '#lang racket',
+        '',
+        `(define service "${safeName}")`,
+        '(printf "{\\"service\\":\\"~a\\",\\"lang\\":\\"racket\\",\\"mode\\":\\"offline\\"}\\n" service)',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -1382,6 +1409,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 

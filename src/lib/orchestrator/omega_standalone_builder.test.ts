@@ -866,3 +866,25 @@ test('buildStandaloneTarget generates Prolog pack.pl and main.pl offline', () =>
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Racket info.rkt and main.rkt offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-racket-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'racket-worker',
+        kind: 'program',
+        idea: 'Offline Racket DSL and scripting stub',
+        languages: ['Racket'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'racket_app', 'info.rkt')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'racket_app', 'main.rkt')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

@@ -145,6 +145,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => ['prolog', 'plg'].includes(l.toLowerCase()))) {
     plannedOutputs.push('prolog_app/pack.pl', 'prolog_app/main.pl');
   }
+  if (langs.some((l) => ['racket', 'rkt'].includes(l.toLowerCase()))) {
+    plannedOutputs.push('racket_app/info.rkt', 'racket_app/main.rkt');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -165,6 +168,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 
