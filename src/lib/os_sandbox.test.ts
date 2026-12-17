@@ -222,7 +222,12 @@ test('spawnIsolated launches a real child inside a Job Object and captures its o
   }
 });
 
-test('Linux bwrap confines writes, captures output and kills the process group', { skip: process.platform !== 'linux' || detectSandbox().kind !== 'bubblewrap' }, async () => {
+const requireSandboxE2E = process.env.OMEGA_REQUIRE_SANDBOX_E2E === '1';
+
+test('Linux bwrap confines writes, captures output and kills the process group', { skip: process.platform !== 'linux' || (!requireSandboxE2E && detectSandbox().kind !== 'bubblewrap') }, async () => {
+  if (requireSandboxE2E) {
+    assert.equal(detectSandbox().kind, 'bubblewrap', 'bwrap is required when OMEGA_REQUIRE_SANDBOX_E2E=1');
+  }
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-bwrap-test-'));
   const workspace = path.join(root, 'workspace');
   const outsideFile = path.join(root, 'outside.txt');
@@ -237,6 +242,7 @@ test('Linux bwrap confines writes, captures output and kills the process group',
     try {
       isolated = await spawnIsolated(process.execPath, ['-e', script], workspace, { ...process.env });
     } catch (err) {
+      if (requireSandboxE2E) throw err;
       // A host that has bwrap installed but blocks user namespaces must fail closed.
       assert.ok(err instanceof SandboxUnavailableError && err.code === 'SANDBOX_UNAVAILABLE');
       return;
@@ -271,8 +277,11 @@ test('Linux bwrap confines writes, captures output and kills the process group',
   }
 });
 
-test('macOS sandbox-exec confines writes, captures output and kills the process group', { skip: process.platform !== 'darwin' || detectSandbox().kind !== 'sandbox-exec' }, async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-seatbelt-test-'));
+test('macOS sandbox-exec confines writes, captures output and kills the process group', { skip: process.platform !== 'darwin' || (!requireSandboxE2E && detectSandbox().kind !== 'sandbox-exec') }, async () => {
+  if (requireSandboxE2E) {
+    assert.equal(detectSandbox().kind, 'sandbox-exec', 'sandbox-exec is required when OMEGA_REQUIRE_SANDBOX_E2E=1');
+  }
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-seatbelt-test-')));
   const workspace = path.join(root, 'workspace');
   const outsideFile = path.join(root, 'outside.txt');
   fs.mkdirSync(workspace, { recursive: true });
@@ -286,6 +295,7 @@ test('macOS sandbox-exec confines writes, captures output and kills the process 
     try {
       isolated = await spawnIsolated(process.execPath, ['-e', script], workspace, { ...process.env });
     } catch (err) {
+      if (requireSandboxE2E) throw err;
       assert.ok(err instanceof SandboxUnavailableError && err.code === 'SANDBOX_UNAVAILABLE');
       return;
     }
