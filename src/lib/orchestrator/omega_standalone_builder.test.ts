@@ -230,3 +230,25 @@ test('buildStandaloneTarget generates Swift Package.swift and Sources/main.swift
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Elixir mix.exs and lib/main.ex offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-elixir-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'elixir-worker',
+        kind: 'program',
+        idea: 'Offline Elixir service stub',
+        languages: ['Elixir'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'elixir_app', 'mix.exs')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'elixir_app', 'lib', 'main.ex')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

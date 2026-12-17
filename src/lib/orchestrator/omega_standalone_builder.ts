@@ -449,6 +449,39 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('elixir') || langs.has('ex')) {
+    artifacts.push({
+      path: 'elixir_app/mix.exs',
+      language: 'Elixir',
+      code: [
+        'defmodule OmegaApp.MixProject do',
+        '  use Mix.Project',
+        '',
+        '  def project do',
+        '    [',
+        `      app: :${safeName.replace(/[^a-z0-9_]/gi, '_').toLowerCase()},`,
+        '      version: "0.1.0",',
+        '      elixir: "~> 1.15"',
+        '    ]',
+        '  end',
+        'end',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'elixir_app/lib/main.ex',
+      language: 'Elixir',
+      code: [
+        'defmodule OmegaApp.Main do',
+        '  def run do',
+        `    IO.puts("{\\"service\\":\\"` + safeName + `\\",\\"lang\\":\\"elixir\\",\\"mode\\":\\"offline\\"}")`,
+        '  end',
+        'end',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -515,6 +548,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 
