@@ -301,6 +301,33 @@ export function buildArtifactsForTarget(
   const langs = new Set(languages.map((l) => l.trim().toLowerCase()));
   const artifacts: CompanyArtifact[] = [];
 
+  if (langs.has('go') || langs.has('golang')) {
+    artifacts.push({
+      path: 'go_service/go.mod',
+      language: 'Go',
+      code: [
+        `module omega/${safeName}`,
+        '',
+        'go 1.22',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'go_service/main.go',
+      language: 'Go',
+      code: [
+        'package main',
+        '',
+        'import "fmt"',
+        '',
+        'func main() {',
+        `fmt.Println("{\\"service\\":\\"` + safeName + `\\",\\"lang\\":\\"go\\",\\"mode\\":\\"offline\\"}")`,
+        '}',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -367,4 +394,5 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 

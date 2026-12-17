@@ -100,3 +100,25 @@ test('verifyAndRunLocalArtifact checks path traversal and executes safe local sc
   }
 });
 
+
+test('buildStandaloneTarget generates Go module and main.go offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-go-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'go-worker',
+        kind: 'program',
+        idea: 'Offline Go service stub',
+        languages: ['Go'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'go_service', 'go.mod')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'go_service', 'main.go')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

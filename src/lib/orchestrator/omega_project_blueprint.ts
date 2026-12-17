@@ -31,6 +31,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => l.toLowerCase().includes('c++') || l.toLowerCase() === 'cpp')) {
     plannedOutputs.push('native/core.cpp');
   }
+  if (langs.some((l) => l.toLowerCase() === 'go' || l.toLowerCase() === 'golang')) {
+    plannedOutputs.push('go_service/go.mod', 'go_service/main.go');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -51,3 +54,4 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
