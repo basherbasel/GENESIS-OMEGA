@@ -184,6 +184,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => ['vlang', 'v-lang'].includes(l.toLowerCase()))) {
     plannedOutputs.push('v_app/v.mod', 'v_app/main.v');
   }
+  if (langs.some((l) => ['julia', 'jl'].includes(l.toLowerCase()))) {
+    plannedOutputs.push('julia_app/Project.toml', 'julia_app/src/main.jl');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -204,6 +207,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 
