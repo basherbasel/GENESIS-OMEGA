@@ -144,3 +144,24 @@ test('buildStandaloneTarget generates C# csproj and Program.cs offline', () => {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Java Main.java offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-java-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'java-worker',
+        kind: 'program',
+        idea: 'Offline Java service stub',
+        languages: ['Java'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'java_app', 'Main.java')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

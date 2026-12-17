@@ -37,6 +37,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => ['c#', 'csharp', 'dotnet'].includes(l.toLowerCase()))) {
     plannedOutputs.push('csharp_app/app.csproj', 'csharp_app/Program.cs');
   }
+  if (langs.some((l) => l.toLowerCase() === 'java')) {
+    plannedOutputs.push('java_app/Main.java');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -57,5 +60,6 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 

@@ -356,6 +356,21 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('java')) {
+    artifacts.push({
+      path: 'java_app/Main.java',
+      language: 'Java',
+      code: [
+        'public class Main {',
+        '    public static void main(String[] args) {',
+        `        System.out.println("{\\"service\\":\\"` + safeName + `\\",\\"lang\\":\\"java\\",\\"mode\\":\\"offline\\"}");`,
+        '    }',
+        '}',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -422,6 +437,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 
