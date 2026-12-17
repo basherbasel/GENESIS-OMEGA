@@ -888,3 +888,25 @@ test('buildStandaloneTarget generates Racket info.rkt and main.rkt offline', () 
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Objective-C Makefile and main.m offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-objc-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'objc-worker',
+        kind: 'program',
+        idea: 'Offline Objective-C Apple/Foundation stub',
+        languages: ['Objective-C'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'objc_app', 'Makefile')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'objc_app', 'main.m')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

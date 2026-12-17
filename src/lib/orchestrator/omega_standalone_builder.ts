@@ -1343,6 +1343,36 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('objective-c') || langs.has('objc') || langs.has('objectivec')) {
+    artifacts.push({
+      path: 'objc_app/Makefile',
+      language: 'Makefile',
+      code: [
+        'all: main',
+        '',
+        'main: main.m',
+        '\tclang -fobjc-arc -framework Foundation main.m -o main',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'objc_app/main.m',
+      language: 'Objective-C',
+      code: [
+        '#import <Foundation/Foundation.h>',
+        '',
+        'int main(int argc, const char * argv[]) {',
+        '    @autoreleasepool {',
+        `        NSString *service = @"${safeName}";`,
+        '        NSLog(@"{\\"service\\":\\"%@\\",\\"lang\\":\\"objective-c\\",\\"mode\\":\\"offline\\"}", service);',
+        '    }',
+        '    return 0;',
+        '}',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -1409,6 +1439,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 

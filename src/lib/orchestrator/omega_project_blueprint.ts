@@ -148,6 +148,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => ['racket', 'rkt'].includes(l.toLowerCase()))) {
     plannedOutputs.push('racket_app/info.rkt', 'racket_app/main.rkt');
   }
+  if (langs.some((l) => ['objective-c', 'objc', 'objectivec'].includes(l.toLowerCase()))) {
+    plannedOutputs.push('objc_app/Makefile', 'objc_app/main.m');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -168,6 +171,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 
