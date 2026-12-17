@@ -160,6 +160,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => ['verilog', 'v', 'sv', 'systemverilog'].includes(l.toLowerCase()))) {
     plannedOutputs.push('verilog_app/Makefile', 'verilog_app/main.v');
   }
+  if (langs.some((l) => ['vhdl', 'vhd'].includes(l.toLowerCase()))) {
+    plannedOutputs.push('vhdl_app/Makefile', 'vhdl_app/main.vhd');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -180,6 +183,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 

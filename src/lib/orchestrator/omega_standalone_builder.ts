@@ -1457,6 +1457,40 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('vhdl') || langs.has('vhd')) {
+    artifacts.push({
+      path: 'vhdl_app/Makefile',
+      language: 'Makefile',
+      code: [
+        'all: sim',
+        '',
+        'sim: main.vhd',
+        '\tghdl -a main.vhd',
+        '\tghdl -e main',
+        '\tghdl -r main',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'vhdl_app/main.vhd',
+      language: 'VHDL',
+      code: [
+        'entity main is',
+        'end entity main;',
+        '',
+        'architecture behavior of main is',
+        'begin',
+        '  process',
+        '  begin',
+        `    report "{\\"service\\":\\"${safeName}\\",\\"lang\\":\\"vhdl\\",\\"mode\\":\\"offline\\"}";`,
+        '    wait;',
+        '  end process;',
+        'end architecture behavior;',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -1523,6 +1557,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 

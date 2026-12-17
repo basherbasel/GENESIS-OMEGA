@@ -976,3 +976,25 @@ test('buildStandaloneTarget generates Verilog Makefile and main.v offline', () =
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates VHDL Makefile and main.vhd offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-vhdl-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'vhdl-worker',
+        kind: 'program',
+        idea: 'Offline VHDL hardware description stub',
+        languages: ['VHDL'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'vhdl_app', 'Makefile')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'vhdl_app', 'main.vhd')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
