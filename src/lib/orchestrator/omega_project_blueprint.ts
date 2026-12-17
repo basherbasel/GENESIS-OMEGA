@@ -121,6 +121,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => l.toLowerCase() === 'odin')) {
     plannedOutputs.push('odin_app/ols.json', 'odin_app/main.odin');
   }
+  if (langs.some((l) => ['fortran', 'f90', 'f95'].includes(l.toLowerCase()))) {
+    plannedOutputs.push('fortran_app/fpm.toml', 'fortran_app/app/main.f90');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -141,6 +144,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 

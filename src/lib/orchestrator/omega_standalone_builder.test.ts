@@ -712,3 +712,25 @@ test('buildStandaloneTarget generates Odin ols.json and main.odin offline', () =
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Fortran fpm.toml and app/main.f90 offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-fortran-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'fortran-worker',
+        kind: 'program',
+        idea: 'Offline Fortran scientific computing stub',
+        languages: ['Fortran'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'fortran_app', 'fpm.toml')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'fortran_app', 'app', 'main.f90')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

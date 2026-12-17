@@ -1069,6 +1069,37 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('fortran') || langs.has('f90') || langs.has('f95')) {
+    const pkgName = safeName.replace(/[^a-z0-9_-]/gi, '_').toLowerCase();
+    artifacts.push({
+      path: 'fortran_app/fpm.toml',
+      language: 'Fortran',
+      code: [
+        `name = "${pkgName || 'omega_app'}"`,
+        'version = "0.1.0"',
+        'license = "MIT"',
+        'author = "GENESIS-OMEGA"',
+        '',
+        '[[executable]]',
+        'name = "omega-app"',
+        'source-dir = "app"',
+        'main = "main.f90"',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'fortran_app/app/main.f90',
+      language: 'Fortran',
+      code: [
+        'program main',
+        '  implicit none',
+        `  print '(a)', '{"service":"${safeName}","lang":"fortran","mode":"offline"}'`,
+        'end program main',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -1135,6 +1166,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 
