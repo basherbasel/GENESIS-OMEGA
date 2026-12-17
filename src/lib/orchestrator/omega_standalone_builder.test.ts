@@ -558,3 +558,25 @@ test('buildStandaloneTarget generates F# fsproj and Program.fs offline', () => {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Crystal shard.yml and src/main.cr offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-crystal-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'crystal-worker',
+        kind: 'program',
+        idea: 'Offline Crystal high-performance stub',
+        languages: ['Crystal'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'crystal_app', 'shard.yml')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'crystal_app', 'src', 'main.cr')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

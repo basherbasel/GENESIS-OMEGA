@@ -860,6 +860,31 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('crystal') || langs.has('cr')) {
+    const pkgName = safeName.replace(/[^a-z0-9_]/gi, '_').toLowerCase();
+    artifacts.push({
+      path: 'crystal_app/shard.yml',
+      language: 'Crystal',
+      code: [
+        `name: ${pkgName || 'omega_app'}`,
+        'version: 0.1.0',
+        'targets:',
+        '  main:',
+        '    main: src/main.cr',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'crystal_app/src/main.cr',
+      language: 'Crystal',
+      code: [
+        `service = "${safeName}"`,
+        'puts %({"service":"#{service}","lang":"crystal","mode":"offline"})',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -926,6 +951,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 
