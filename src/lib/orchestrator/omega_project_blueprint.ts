@@ -46,6 +46,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => ['kotlin', 'kt'].includes(l.toLowerCase()))) {
     plannedOutputs.push('kotlin_app/Main.kt');
   }
+  if (langs.some((l) => l.toLowerCase() === 'swift')) {
+    plannedOutputs.push('swift_app/Package.swift', 'swift_app/Sources/main.swift');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -66,6 +69,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 

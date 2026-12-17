@@ -208,3 +208,25 @@ test('buildStandaloneTarget generates Kotlin Main.kt offline', () => {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Swift Package.swift and Sources/main.swift offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-swift-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'swift-worker',
+        kind: 'program',
+        idea: 'Offline Swift service stub',
+        languages: ['Swift'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'swift_app', 'Package.swift')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'swift_app', 'Sources', 'main.swift')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

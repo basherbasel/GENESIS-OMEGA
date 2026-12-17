@@ -420,6 +420,35 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('swift')) {
+    artifacts.push({
+      path: 'swift_app/Package.swift',
+      language: 'Swift',
+      code: [
+        '// swift-tools-version: 5.9',
+        'import PackageDescription',
+        '',
+        'let package = Package(',
+        `    name: "${safeName}",`,
+        '    targets: [',
+        `        .executableTarget(name: "${safeName}", path: "Sources")`,
+        '    ]',
+        ')',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'swift_app/Sources/main.swift',
+      language: 'Swift',
+      code: [
+        'import Foundation',
+        '',
+        `print("{\\"service\\":\\"` + safeName + `\\",\\"lang\\":\\"swift\\",\\"mode\\":\\"offline\\"}")`,
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -486,6 +515,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 
