@@ -172,6 +172,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => l.toLowerCase() === 'nix')) {
     plannedOutputs.push('nix_app/flake.nix', 'nix_app/default.nix');
   }
+  if (langs.some((l) => l.toLowerCase() === 'gleam')) {
+    plannedOutputs.push('gleam_app/gleam.toml', 'gleam_app/src/omega_app.gleam');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -192,6 +195,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 
