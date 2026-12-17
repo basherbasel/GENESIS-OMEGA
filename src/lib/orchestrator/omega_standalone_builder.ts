@@ -1776,6 +1776,32 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('common lisp') || langs.has('common-lisp') || langs.has('cl') || langs.has('lisp')) {
+    artifacts.push({
+      path: 'common_lisp_app/omega-app.asd',
+      language: 'Common Lisp',
+      code: [
+        '(asdf:defsystem "omega-app"',
+        `  :description "Offline local Common Lisp runtime stub for ${safeName}"`,
+        '  :version "0.1.0"',
+        '  :serial t',
+        '  :components ((:file "main")))',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'common_lisp_app/main.lisp',
+      language: 'Common Lisp',
+      code: [
+        '(defun main ()',
+        `  (format t "{\\"service\\":\\"${safeName}\\",\\"lang\\":\\"common-lisp\\",\\"mode\\":\\"offline\\"}\\n"))`,
+        '',
+        '(main)',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -1842,6 +1868,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 

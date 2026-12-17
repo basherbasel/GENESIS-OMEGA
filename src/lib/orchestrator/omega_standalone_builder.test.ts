@@ -1152,3 +1152,25 @@ test('buildStandaloneTarget generates Clojure deps.edn and core.clj offline', ()
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Common Lisp asd and main.lisp offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-common-lisp-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'lisp-worker',
+        kind: 'program',
+        idea: 'Offline Common Lisp symbolic AI stub',
+        languages: ['Common Lisp'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'common_lisp_app', 'omega-app.asd')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'common_lisp_app', 'main.lisp')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
