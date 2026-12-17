@@ -756,3 +756,25 @@ test('buildStandaloneTarget generates Assembly Makefile and main.asm offline', (
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Mojo mojoproject.toml and main.mojo offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-mojo-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'mojo-worker',
+        kind: 'program',
+        idea: 'Offline Mojo AI/systems stub',
+        languages: ['Mojo'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'mojo_app', 'mojoproject.toml')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'mojo_app', 'main.mojo')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

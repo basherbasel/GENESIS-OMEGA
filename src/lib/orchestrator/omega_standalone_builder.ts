@@ -1138,6 +1138,34 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('mojo')) {
+    const pkgName = safeName.replace(/[^a-z0-9_-]/gi, '-').toLowerCase();
+    artifacts.push({
+      path: 'mojo_app/mojoproject.toml',
+      language: 'TOML',
+      code: [
+        '[project]',
+        `name = "${pkgName || 'omega-app'}"`,
+        'version = "0.1.0"',
+        'description = "Offline local Mojo runtime stub"',
+        '',
+        '[dependencies]',
+        'max = ">=24.0"',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'mojo_app/main.mojo',
+      language: 'Mojo',
+      code: [
+        'fn main():',
+        `    var service = "${safeName}"`,
+        '    print("{\\"service\\":\\"" + service + "\\",\\"lang\\":\\"mojo\\",\\"mode\\":\\"offline\\"}")',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -1204,6 +1232,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 
