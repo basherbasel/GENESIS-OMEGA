@@ -181,6 +181,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => ['erlang', 'erl'].includes(l.toLowerCase()))) {
     plannedOutputs.push('erlang_app/rebar.config', 'erlang_app/src/omega_app.erl');
   }
+  if (langs.some((l) => ['vlang', 'v-lang'].includes(l.toLowerCase()))) {
+    plannedOutputs.push('v_app/v.mod', 'v_app/main.v');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -201,6 +204,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 

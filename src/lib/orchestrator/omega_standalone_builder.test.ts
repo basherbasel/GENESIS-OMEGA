@@ -1064,3 +1064,25 @@ test('buildStandaloneTarget generates Erlang rebar.config and src/omega_app.erl 
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates V v.mod and main.v offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-vlang-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'vlang-worker',
+        kind: 'program',
+        idea: 'Offline V systems programming stub',
+        languages: ['Vlang'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'v_app', 'v.mod')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'v_app', 'main.v')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
