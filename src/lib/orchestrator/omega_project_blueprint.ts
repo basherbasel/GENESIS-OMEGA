@@ -169,6 +169,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => ['powershell', 'ps1', 'pwsh'].includes(l.toLowerCase()))) {
     plannedOutputs.push('powershell_app/OmegaApp.psd1', 'powershell_app/main.ps1');
   }
+  if (langs.some((l) => l.toLowerCase() === 'nix')) {
+    plannedOutputs.push('nix_app/flake.nix', 'nix_app/default.nix');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -189,6 +192,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 

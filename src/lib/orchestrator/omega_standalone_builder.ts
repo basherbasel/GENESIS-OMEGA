@@ -1545,6 +1545,43 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('nix')) {
+    artifacts.push({
+      path: 'nix_app/flake.nix',
+      language: 'Nix',
+      code: [
+        '{',
+        `  description = "Offline local Nix runtime stub for ${safeName}";`,
+        '  outputs = { self }: {',
+        '    defaultPackage = {',
+        `      service = "${safeName}";`,
+        '      lang = "nix";',
+        '      mode = "offline";',
+        '    };',
+        '  };',
+        '}',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'nix_app/default.nix',
+      language: 'Nix',
+      code: [
+        '{',
+        `  service = "${safeName}";`,
+        '  lang = "nix";',
+        '  mode = "offline";',
+        '  output = builtins.toJSON {',
+        `    service = "${safeName}";`,
+        '    lang = "nix";',
+        '    mode = "offline";',
+        '  };',
+        '}',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -1611,6 +1648,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 

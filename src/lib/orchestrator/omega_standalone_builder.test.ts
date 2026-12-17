@@ -1020,3 +1020,25 @@ test('buildStandaloneTarget generates PowerShell psd1 manifest and main.ps1 offl
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Nix flake.nix and default.nix offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-nix-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'nix-worker',
+        kind: 'program',
+        idea: 'Offline Nix reproducible package stub',
+        languages: ['Nix'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'nix_app', 'flake.nix')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'nix_app', 'default.nix')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
