@@ -40,7 +40,7 @@ test('buildStandaloneTarget builds server, website, math, and assembly offline w
       testGuard
     );
     assert.equal(asm.status, 'BUILT_AND_VERIFIED');
-    assert.ok(asm.projectDir && fs.existsSync(path.join(asm.projectDir, 'entry.s')));
+    assert.ok(asm.projectDir && fs.existsSync(path.join(asm.projectDir, 'asm', 'kernel_stub.s')));
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
@@ -99,3 +99,4 @@ test('verifyAndRunLocalArtifact checks path traversal and executes safe local sc
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
