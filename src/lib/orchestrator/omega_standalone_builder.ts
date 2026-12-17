@@ -407,6 +407,19 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('kotlin') || langs.has('kt')) {
+    artifacts.push({
+      path: 'kotlin_app/Main.kt',
+      language: 'Kotlin',
+      code: [
+        'fun main() {',
+        `    println("{\\"service\\":\\"` + safeName + `\\",\\"lang\\":\\"kotlin\\",\\"mode\\":\\"offline\\"}")`,
+        '}',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -473,6 +486,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 

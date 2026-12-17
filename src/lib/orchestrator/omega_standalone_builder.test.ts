@@ -187,3 +187,24 @@ test('buildStandaloneTarget generates Zig build.zig and src/main.zig offline', (
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Kotlin Main.kt offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-kotlin-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'kotlin-worker',
+        kind: 'program',
+        idea: 'Offline Kotlin service stub',
+        languages: ['Kotlin'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'kotlin_app', 'Main.kt')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
