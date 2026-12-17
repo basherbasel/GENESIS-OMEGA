@@ -614,6 +614,32 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('scala')) {
+    artifacts.push({
+      path: 'scala_app/build.sbt',
+      language: 'Scala',
+      code: [
+        `ThisBuild / version := "0.1.0"`,
+        `ThisBuild / scalaVersion := "3.3.3"`,
+        '',
+        'lazy val root = (project in file("."))',
+        '  .settings(',
+        `    name := "${safeName}"`,
+        '  )',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'scala_app/src/main/scala/Main.scala',
+      language: 'Scala',
+      code: [
+        '@main def run(): Unit =',
+        `  println("{\\"service\\":\\"` + safeName + `\\",\\"lang\\":\\"scala\\",\\"mode\\":\\"offline\\"}")`,
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -680,6 +706,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 

@@ -382,3 +382,25 @@ test('buildStandaloneTarget generates Bash run.sh offline', () => {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Scala build.sbt and Main.scala offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-scala-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'scala-worker',
+        kind: 'program',
+        idea: 'Offline Scala service stub',
+        languages: ['Scala'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'scala_app', 'build.sbt')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'scala_app', 'src', 'main', 'scala', 'Main.scala')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
