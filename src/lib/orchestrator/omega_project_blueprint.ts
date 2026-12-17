@@ -124,6 +124,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => ['fortran', 'f90', 'f95'].includes(l.toLowerCase()))) {
     plannedOutputs.push('fortran_app/fpm.toml', 'fortran_app/app/main.f90');
   }
+  if (langs.some((l) => ['assembly', 'asm', 'nasm'].includes(l.toLowerCase()))) {
+    plannedOutputs.push('asm_app/Makefile', 'asm_app/main.asm');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -144,6 +147,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 

@@ -734,3 +734,25 @@ test('buildStandaloneTarget generates Fortran fpm.toml and app/main.f90 offline'
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Assembly Makefile and main.asm offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-asm-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'asm-worker',
+        kind: 'program',
+        idea: 'Offline Assembly x86-64 stub',
+        languages: ['Assembly'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'asm_app', 'Makefile')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'asm_app', 'main.asm')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

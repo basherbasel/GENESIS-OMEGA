@@ -1100,6 +1100,44 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('assembly') || langs.has('asm') || langs.has('nasm')) {
+    artifacts.push({
+      path: 'asm_app/Makefile',
+      language: 'Makefile',
+      code: [
+        'all: main',
+        '',
+        'main: main.asm',
+        '\tnasm -f elf64 main.asm -o main.o',
+        '\tld main.o -o main',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'asm_app/main.asm',
+      language: 'Assembly',
+      code: [
+        'section .data',
+        `    msg db '{"service":"${safeName}","lang":"assembly","mode":"offline"}', 10`,
+        '    msg_len equ $ - msg',
+        '',
+        'section .text',
+        '    global _start',
+        '',
+        '_start:',
+        '    mov rax, 1',
+        '    mov rdi, 1',
+        '    mov rsi, msg',
+        '    mov rdx, msg_len',
+        '    syscall',
+        '    mov rax, 60',
+        '    xor rdi, rdi',
+        '    syscall',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -1166,6 +1204,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 
