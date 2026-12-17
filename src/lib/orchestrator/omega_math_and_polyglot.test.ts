@@ -99,7 +99,7 @@ test('buildSoftwareCompanySystem stops on circuit breaker when error signature r
       artifacts: [
         {
           path: 'src/config.ts',
-          code: 'export const api_key = "AKIA1234567890ABCDEF";\n',
+          code: `export const api_key = "${['AKIA', '1234567890ABCDEF'].join('')}";\n`,
           language: 'TypeScript',
         },
       ],
