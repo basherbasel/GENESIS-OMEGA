@@ -932,3 +932,25 @@ test('buildStandaloneTarget generates SQL schema.sql and seed.sql offline', () =
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Scheme package.scm and main.scm offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-scheme-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'scheme-worker',
+        kind: 'program',
+        idea: 'Offline Scheme lightweight functional stub',
+        languages: ['Scheme'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'scheme_app', 'package.scm')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'scheme_app', 'main.scm')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

@@ -1402,6 +1402,33 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('scheme') || langs.has('scm') || langs.has('guile')) {
+    const pkgName = safeName.replace(/[^a-z0-9_-]/gi, '-').toLowerCase();
+    artifacts.push({
+      path: 'scheme_app/package.scm',
+      language: 'Scheme',
+      code: [
+        '(define-library (omega app)',
+        '  (export service-name)',
+        '  (import (scheme base))',
+        '  (begin',
+        `    (define service-name "${pkgName || 'omega-app'}")))`,
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'scheme_app/main.scm',
+      language: 'Scheme',
+      code: [
+        '(import (scheme base) (scheme write))',
+        '',
+        `(display "{\\"service\\":\\"${safeName}\\",\\"lang\\":\\"scheme\\",\\"mode\\":\\"offline\\"}")`,
+        '(newline)',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -1468,6 +1495,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 
