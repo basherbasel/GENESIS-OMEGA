@@ -130,6 +130,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => l.toLowerCase() === 'mojo')) {
     plannedOutputs.push('mojo_app/mojoproject.toml', 'mojo_app/main.mojo');
   }
+  if (langs.some((l) => ['cobol', 'cob'].includes(l.toLowerCase()))) {
+    plannedOutputs.push('cobol_app/Makefile', 'cobol_app/main.cob');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -150,6 +153,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 

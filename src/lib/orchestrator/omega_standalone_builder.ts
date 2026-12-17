@@ -1166,6 +1166,32 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('cobol') || langs.has('cob')) {
+    artifacts.push({
+      path: 'cobol_app/Makefile',
+      language: 'Makefile',
+      code: [
+        'all: main',
+        '',
+        'main: main.cob',
+        '\tcobc -x -free main.cob -o main',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'cobol_app/main.cob',
+      language: 'COBOL',
+      code: [
+        'IDENTIFICATION DIVISION.',
+        'PROGRAM-ID. OMEGA-APP.',
+        'PROCEDURE DIVISION.',
+        `    DISPLAY \'{"service":"${safeName}","lang":"cobol","mode":"offline"}\'.`,
+        '    STOP RUN.',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -1232,6 +1258,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 

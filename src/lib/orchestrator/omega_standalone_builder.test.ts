@@ -778,3 +778,25 @@ test('buildStandaloneTarget generates Mojo mojoproject.toml and main.mojo offlin
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates COBOL Makefile and main.cob offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-cobol-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'cobol-worker',
+        kind: 'program',
+        idea: 'Offline COBOL enterprise stub',
+        languages: ['COBOL'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'cobol_app', 'Makefile')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'cobol_app', 'main.cob')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
