@@ -1,9 +1,10 @@
-import { test } from 'node:test';
+﻿import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildStandaloneTarget } from './omega_standalone_builder.js';
+import { verifyAndRunLocalArtifact } from './omega_artifact_runner.js';
 import { MemoryBudgetGuard } from '../runtime/memory_guard.js';
 
 const testGuard = new MemoryBudgetGuard({
@@ -61,6 +62,39 @@ test('buildStandaloneTarget fails closed on invalid equation without writing tar
     );
     assert.equal(res.status, 'FAIL_CLOSED');
     assert.equal(res.rejectionCode, 'INVALID_MATH_EQUATION');
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('verifyAndRunLocalArtifact checks path traversal and executes safe local script', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-runner-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'runner-check',
+        kind: 'script',
+        idea: 'Verify local script execution',
+        languages: ['Python', 'C++', 'SQL', 'ARM64 Assembly'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'native', 'core.cpp')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'db', 'schema.sql')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'asm', 'kernel_stub.s')));
+
+    const traversal = verifyAndRunLocalArtifact(built.projectDir, '../outside.py', { guard: testGuard });
+    assert.equal(traversal.ok, false);
+    assert.equal(traversal.errorCode, 'PATH_TRAVERSAL_BLOCKED');
+
+    const checkOnly = verifyAndRunLocalArtifact(built.projectDir, 'main.py', {
+      guard: testGuard,
+      execute: false,
+    });
+    assert.equal(checkOnly.ok, true);
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }

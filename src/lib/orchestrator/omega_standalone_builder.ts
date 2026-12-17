@@ -1,4 +1,4 @@
-import fs from 'node:fs';
+﻿import fs from 'node:fs';
 import path from 'node:path';
 import { MemoryBudgetGuard } from '../runtime/memory_guard.js';
 import {
@@ -216,7 +216,7 @@ export function buildStandaloneTarget(
           },
         ];
 
-  const artifacts = defaultStarterArtifacts(req.kind, safeName);
+  const artifacts = buildArtifactsForTarget(req.kind, safeName, req.languages.length > 0 ? req.languages : ['TypeScript', 'Python']);
   const companyReport = buildSoftwareCompanySystem(
     {
       projectName: safeName,
@@ -292,3 +292,79 @@ export function buildStandaloneTarget(
     };
   }
 }
+
+export function buildArtifactsForTarget(
+  kind: ProjectTargetKind,
+  safeName: string,
+  languages: string[]
+): CompanyArtifact[] {
+  const langs = new Set(languages.map((l) => l.trim().toLowerCase()));
+  const artifacts: CompanyArtifact[] = [];
+
+  if (langs.has('c++') || langs.has('cpp')) {
+    artifacts.push({
+      path: 'native/core.cpp',
+      language: 'C++',
+      code: [
+        '#include <iostream>',
+        '',
+        'int main() {',
+        `  std::cout << "{\\"engine\\":\\"` + safeName + `\\",\\"mode\\":\\"offline\\"}\\n";`,
+        '  return 0;',
+        '}',
+        '',
+      ].join('\n'),
+    });
+  }
+
+  if (langs.has('rust')) {
+    artifacts.push({
+      path: 'rust_core/src/main.rs',
+      language: 'Rust',
+      code: [
+        'fn main() {',
+        `    println!("{{\\"module\\":\\"` + safeName + `\\",\\"offline\\":true}}");`,
+        '}',
+        '',
+      ].join('\n'),
+    });
+  }
+
+  if (langs.has('sql')) {
+    artifacts.push({
+      path: 'db/schema.sql',
+      language: 'SQL',
+      code: [
+        'CREATE TABLE IF NOT EXISTS omega_runs (',
+        '  id INTEGER PRIMARY KEY AUTOINCREMENT,',
+        '  target_name TEXT NOT NULL,',
+        '  status TEXT NOT NULL,',
+        '  created_at TEXT NOT NULL',
+        ');',
+        '',
+      ].join('\n'),
+    });
+  }
+
+  if (langs.has('arm64 assembly') || langs.has('x86_64 assembly') || langs.has('assembly')) {
+    artifacts.push({
+      path: 'asm/kernel_stub.s',
+      language: 'ARM64 Assembly',
+      code: [
+        '.section .text',
+        '.global _start',
+        '_start:',
+        '  mov x0, #0',
+        '  ret',
+        '',
+      ].join('\n'),
+    });
+  }
+
+  if (artifacts.length === 0 || langs.has('typescript') || langs.has('javascript') || langs.has('python')) {
+    artifacts.push(...defaultStarterArtifacts(kind, safeName));
+  }
+
+  return artifacts;
+}
+
