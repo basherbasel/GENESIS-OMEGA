@@ -455,6 +455,9 @@ test('Live OS sandbox runner spawns generated Python backend on free port, serve
       started = await startSandboxProcess(tmpSandbox, dummyProj);
     } catch (err) {
       if ((err as { code?: string })?.code === 'SANDBOX_UNAVAILABLE') {
+        // CI sets OMEGA_REQUIRE_SANDBOX_E2E=1 so a missing OS sandbox fails the
+        // job instead of silently skipping the end-to-end sandbox integration.
+        if (process.env.OMEGA_REQUIRE_SANDBOX_E2E === '1') throw err;
         t.skip(`OS sandbox unavailable on this host: ${(err as Error).message}`);
         return;
       }
