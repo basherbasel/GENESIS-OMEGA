@@ -640,6 +640,30 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('r') || langs.has('rlang')) {
+    const pkgName = safeName.replace(/[^a-zA-Z0-9.]/g, '');
+    artifacts.push({
+      path: 'r_app/DESCRIPTION',
+      language: 'R',
+      code: [
+        `Package: ${pkgName || 'omegaapp'}`,
+        'Title: Offline R Analytics Stub',
+        'Version: 0.1.0',
+        'Description: Local offline R runtime template.',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'r_app/main.R',
+      language: 'R',
+      code: [
+        `service <- "${safeName}"`,
+        'cat(sprintf(\'{"service":"%s","lang":"r","mode":"offline"}\\n\', service))',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -706,6 +730,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 

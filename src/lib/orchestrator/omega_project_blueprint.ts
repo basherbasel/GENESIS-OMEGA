@@ -73,6 +73,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => l.toLowerCase() === 'scala')) {
     plannedOutputs.push('scala_app/build.sbt', 'scala_app/src/main/scala/Main.scala');
   }
+  if (langs.some((l) => ['r', 'rlang'].includes(l.toLowerCase()))) {
+    plannedOutputs.push('r_app/DESCRIPTION', 'r_app/main.R');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -93,6 +96,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 
