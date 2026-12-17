@@ -808,6 +808,34 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('f#') || langs.has('fsharp') || langs.has('fs')) {
+    artifacts.push({
+      path: 'fsharp_app/OmegaApp.fsproj',
+      language: 'F#',
+      code: [
+        '<Project Sdk="Microsoft.NET.Sdk">',
+        '  <PropertyGroup>',
+        '    <OutputType>Exe</OutputType>',
+        '    <TargetFramework>net8.0</TargetFramework>',
+        '  </PropertyGroup>',
+        '  <ItemGroup>',
+        '    <Compile Include="Program.fs" />',
+        '  </ItemGroup>',
+        '</Project>',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'fsharp_app/Program.fs',
+      language: 'F#',
+      code: [
+        `let service = "${safeName}"`,
+        'printfn "{\\"service\\":\\"%s\\",\\"lang\\":\\"fsharp\\",\\"mode\\":\\"offline\\"}" service',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -874,6 +902,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 

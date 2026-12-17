@@ -94,6 +94,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => ['ocaml', 'ml'].includes(l.toLowerCase()))) {
     plannedOutputs.push('ocaml_app/dune-project', 'ocaml_app/dune', 'ocaml_app/main.ml');
   }
+  if (langs.some((l) => ['f#', 'fsharp', 'fs'].includes(l.toLowerCase()))) {
+    plannedOutputs.push('fsharp_app/OmegaApp.fsproj', 'fsharp_app/Program.fs');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -114,6 +117,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 

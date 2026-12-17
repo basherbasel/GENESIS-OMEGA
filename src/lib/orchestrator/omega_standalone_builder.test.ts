@@ -536,3 +536,25 @@ test('buildStandaloneTarget generates OCaml dune project and main.ml offline', (
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates F# fsproj and Program.fs offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-fsharp-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'fsharp-worker',
+        kind: 'program',
+        idea: 'Offline F# functional .NET stub',
+        languages: ['F#'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'fsharp_app', 'OmegaApp.fsproj')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'fsharp_app', 'Program.fs')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
