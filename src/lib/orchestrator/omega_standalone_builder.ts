@@ -1429,6 +1429,34 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('verilog') || langs.has('v') || langs.has('sv') || langs.has('systemverilog')) {
+    artifacts.push({
+      path: 'verilog_app/Makefile',
+      language: 'Makefile',
+      code: [
+        'all: sim',
+        '',
+        'sim: main.v',
+        '\tiverilog -o main.vvp main.v',
+        '\tvvp main.vvp',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'verilog_app/main.v',
+      language: 'Verilog',
+      code: [
+        'module main;',
+        '  initial begin',
+        `    $display("{\\"service\\":\\"${safeName}\\",\\"lang\\":\\"verilog\\",\\"mode\\":\\"offline\\"}");`,
+        '    $finish;',
+        '  end',
+        'endmodule',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -1495,6 +1523,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 

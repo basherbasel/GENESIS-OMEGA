@@ -954,3 +954,25 @@ test('buildStandaloneTarget generates Scheme package.scm and main.scm offline', 
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Verilog Makefile and main.v offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-verilog-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'verilog-worker',
+        kind: 'program',
+        idea: 'Offline Verilog HDL hardware simulation stub',
+        languages: ['Verilog'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'verilog_app', 'Makefile')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'verilog_app', 'main.v')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
