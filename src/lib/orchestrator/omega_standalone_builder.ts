@@ -1802,6 +1802,33 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('groovy') || langs.has('gvy')) {
+    artifacts.push({
+      path: 'groovy_app/build.gradle',
+      language: 'Gradle',
+      code: [
+        'plugins {',
+        "    id 'groovy'",
+        "    id 'application'",
+        '}',
+        '',
+        'application {',
+        "    mainClass = 'Main'",
+        '}',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'groovy_app/src/main/groovy/Main.groovy',
+      language: 'Groovy',
+      code: [
+        `def service = "${safeName}"`,
+        'println "{\\"service\\":\\"${service}\\",\\"lang\\":\\"groovy\\",\\"mode\\":\\"offline\\"}"',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -1868,6 +1895,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 

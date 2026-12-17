@@ -196,6 +196,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => ['common lisp', 'common-lisp', 'cl', 'lisp'].includes(l.toLowerCase()))) {
     plannedOutputs.push('common_lisp_app/omega-app.asd', 'common_lisp_app/main.lisp');
   }
+  if (langs.some((l) => ['groovy', 'gvy'].includes(l.toLowerCase()))) {
+    plannedOutputs.push('groovy_app/build.gradle', 'groovy_app/src/main/groovy/Main.groovy');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -216,6 +219,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 
