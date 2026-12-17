@@ -317,3 +317,25 @@ test('buildStandaloneTarget generates Dart pubspec.yaml and bin/main.dart offlin
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Ruby Gemfile and main.rb offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-ruby-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'ruby-worker',
+        kind: 'program',
+        idea: 'Offline Ruby service stub',
+        languages: ['Ruby'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'ruby_app', 'Gemfile')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'ruby_app', 'main.rb')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

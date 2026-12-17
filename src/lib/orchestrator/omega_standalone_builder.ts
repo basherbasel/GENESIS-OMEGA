@@ -548,6 +548,28 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('ruby') || langs.has('rb')) {
+    artifacts.push({
+      path: 'ruby_app/Gemfile',
+      language: 'Ruby',
+      code: [
+        "source 'https://rubygems.org'",
+        '',
+        "# Offline local runtime stub for " + safeName,
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'ruby_app/main.rb',
+      language: 'Ruby',
+      code: [
+        `service = "${safeName}"`,
+        'puts %({"service":"#{service}","lang":"ruby","mode":"offline"})',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -614,6 +636,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 
