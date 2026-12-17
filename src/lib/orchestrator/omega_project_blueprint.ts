@@ -190,6 +190,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => ['pascal', 'pas', 'fpc', 'delphi'].includes(l.toLowerCase()))) {
     plannedOutputs.push('pascal_app/Makefile', 'pascal_app/main.pas');
   }
+  if (langs.some((l) => ['clojure', 'clj'].includes(l.toLowerCase()))) {
+    plannedOutputs.push('clojure_app/deps.edn', 'clojure_app/src/omega_app/core.clj');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -210,6 +213,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 

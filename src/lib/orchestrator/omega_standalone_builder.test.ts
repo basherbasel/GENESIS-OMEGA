@@ -1130,3 +1130,25 @@ test('buildStandaloneTarget generates D dub.json and source/app.d offline', () =
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Clojure deps.edn and core.clj offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-clojure-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'clojure-worker',
+        kind: 'program',
+        idea: 'Offline Clojure functional JVM stub',
+        languages: ['Clojure'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'clojure_app', 'deps.edn')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'clojure_app', 'src', 'omega_app', 'core.clj')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
