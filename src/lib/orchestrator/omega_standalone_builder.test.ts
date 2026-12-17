@@ -295,3 +295,25 @@ test('buildStandaloneTarget generates Lua main.lua offline', () => {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Dart pubspec.yaml and bin/main.dart offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-dart-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'dart-worker',
+        kind: 'program',
+        idea: 'Offline Dart service stub',
+        languages: ['Dart'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'dart_app', 'pubspec.yaml')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'dart_app', 'bin', 'main.dart')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

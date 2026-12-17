@@ -523,6 +523,31 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('dart')) {
+    const pkgName = safeName.replace(/[^a-z0-9_]/gi, '_').toLowerCase();
+    artifacts.push({
+      path: 'dart_app/pubspec.yaml',
+      language: 'Dart',
+      code: [
+        `name: ${pkgName}`,
+        'version: 0.1.0',
+        'environment:',
+        "  sdk: '>=3.0.0 <4.0.0'",
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'dart_app/bin/main.dart',
+      language: 'Dart',
+      code: [
+        'void main() {',
+        `  print('{"service":"${safeName}","lang":"dart","mode":"offline"}');`,
+        '}',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -589,6 +614,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 

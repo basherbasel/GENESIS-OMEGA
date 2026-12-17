@@ -58,6 +58,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => l.toLowerCase() === 'lua')) {
     plannedOutputs.push('lua_app/main.lua');
   }
+  if (langs.some((l) => l.toLowerCase() === 'dart')) {
+    plannedOutputs.push('dart_app/pubspec.yaml', 'dart_app/bin/main.dart');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -78,6 +81,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 
