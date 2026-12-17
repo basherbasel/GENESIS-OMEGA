@@ -65,12 +65,26 @@ import {
   type MicroTicket,
 } from '../commercial/decomposer';
 import { isSafeRelativePath } from '../security';
+import { healProject, type HealingOutcome } from '../healer';
+import { HealCycleBreaker } from '../runtime/resilience_guard';
+import type { ExecutionVerifySummary } from '../types';
 import {
   runDeterministicVerification,
   type DeterministicVerificationReport,
 } from './verification';
 
 export const V6_PIPELINE_CONTRACT = 'genesis-omega/v6-execution/v1';
+
+/**
+ * Bounded closed-loop healing policy. Mirrors the dispatcher's implement
+ * limits so deterministic self-healing can never grow beyond the same
+ * file/byte/stage budget as a model-driven implement stage.
+ */
+const HEAL_MAX_ITERATIONS = 2;
+const HEAL_MAX_CHANGED_FILES = 8;
+const HEAL_MAX_CHANGED_BYTES = 500_000;
+const HEAL_MAX_VERIFICATION_STAGES = 6;
+const HEAL_ERROR_DIGEST_CHARS = 8_000;
 
 export type V6PipelineErrorCode =
   | 'WORKSPACE_REQUIRED'
@@ -819,6 +833,129 @@ function commitAcceptedFiles(
   }
 }
 
+/** Reads every regular file in a confined workspace into a relative-path map. */
+function readWorkspaceFileMap(rootDir: string): Record<string, string> {
+  const realRoot = fs.realpathSync(rootDir);
+  const files: Record<string, string> = {};
+  const walk = (dir: string, prefix: string): void => {
+    const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (entry.name === '.git') continue;
+      const abs = path.join(dir, entry.name);
+      const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const stat = fs.lstatSync(abs);
+      if (stat.isSymbolicLink()) {
+        throw new BlueprintSecurityError('PATH_ESCAPE', `symlink is forbidden in workspace: ${relative}`);
+      }
+      const realAbs = fs.realpathSync(abs);
+      if (!isCanonicalWithin(realRoot, realAbs)) {
+        throw new BlueprintSecurityError('PATH_ESCAPE', `workspace entry canonical path escaped root: ${relative}`);
+      }
+      // Generated cache directories/files are not project sources and may
+      // contain binary artifacts that fail safe-path validation. Checked
+      // after symlink/canonical validation so named symlinks still fail closed.
+      if (
+        stat.isDirectory() &&
+        (entry.name === '__pycache__' || entry.name === '.pytest_cache' || entry.name === 'node_modules')
+      ) {
+        continue;
+      }
+      if (stat.isFile() && /\.(pyc|pyo)$/i.test(entry.name)) continue;
+      if (stat.isDirectory()) walk(realAbs, relative);
+      else if (stat.isFile()) files[relative] = fs.readFileSync(realAbs, 'utf8');
+    }
+  };
+  walk(realRoot, '');
+  return files;
+}
+
+/** Materializes a healed candidate file map into a fresh confined directory. */
+function materializeHealingCandidate(
+  sandboxRoot: string,
+  candidateDir: string,
+  files: Record<string, string>,
+): void {
+  const realSandboxRoot = fs.realpathSync(sandboxRoot);
+  const resolvedCandidate = path.resolve(candidateDir);
+  if (!isCanonicalWithin(realSandboxRoot, resolvedCandidate)) {
+    throw new BlueprintSecurityError('PATH_ESCAPE', 'healing candidate directory escaped sandbox root');
+  }
+  fs.mkdirSync(resolvedCandidate, { recursive: true });
+  const realCandidate = fs.realpathSync(resolvedCandidate);
+  if (!isCanonicalWithin(realSandboxRoot, realCandidate)) {
+    throw new BlueprintSecurityError('PATH_ESCAPE', 'healing candidate canonical path escaped sandbox root');
+  }
+  for (const [relativePath, content] of Object.entries(files)) {
+    const safe = isSafeRelativePath(relativePath);
+    if (!safe) {
+      throw new BlueprintSecurityError('UNSAFE_PATH', `healing candidate contains unsafe path: ${relativePath.slice(0, 160)}`);
+    }
+    const target = path.resolve(realCandidate, ...safe.split('/'));
+    if (!isCanonicalWithin(realCandidate, target)) {
+      throw new BlueprintSecurityError('PATH_ESCAPE', `healing candidate path escaped workspace: ${safe}`);
+    }
+    const parent = path.dirname(target);
+    fs.mkdirSync(parent, { recursive: true });
+    if (!isCanonicalWithin(realCandidate, fs.realpathSync(parent))) {
+      throw new BlueprintSecurityError('PATH_ESCAPE', `healing candidate parent escaped workspace: ${safe}`);
+    }
+    fs.writeFileSync(target, String(content), 'utf8');
+  }
+}
+
+function changedFilePaths(before: Record<string, string>, after: Record<string, string>): string[] {
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  return [...keys].filter((key) => before[key] !== after[key]).sort();
+}
+
+/** Bounded failure digest fed to deterministic diagnosis (never unbounded output). */
+function buildHealingDigest(verification: DeterministicVerificationReport): string {
+  const failed = verification.steps.filter((step) => !step.passed);
+  const passed = verification.steps.filter((step) => step.passed);
+  const blocks: string[] = [];
+  for (const step of [...failed, ...passed]) {
+    const block = [
+      `[${step.id}] ${step.title}`,
+      step.errorDetail || '',
+      step.stderr || '',
+      step.stdout || '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    if (block.trim()) blocks.push(block);
+  }
+  if (verification.errorDetail) blocks.push(`error: ${verification.errorDetail}`);
+  const digest = blocks.join('\n');
+  return digest.length > HEAL_ERROR_DIGEST_CHARS ? digest.slice(0, HEAL_ERROR_DIGEST_CHARS) : digest;
+}
+
+function verificationRuntimeForBlueprint(
+  blueprint: CommercialBlueprint,
+): ExecutionVerifySummary['runtime'] {
+  if (blueprint.ecosystem === 'python') return 'python3';
+  if (blueprint.ecosystem === 'nodejs' || blueprint.ecosystem === 'typescript') return 'node';
+  return 'toolchain-command';
+}
+
+/** Maps the deterministic verification report onto the healer's summary shape. */
+function toExecutionVerifySummary(
+  report: DeterministicVerificationReport,
+  blueprint: CommercialBlueprint,
+  digestOverride?: string,
+): ExecutionVerifySummary {
+  const failedStep = report.steps.find((step) => !step.passed);
+  const testSteps = report.steps.filter((step) => step.kind === 'test').length;
+  return {
+    ranRealTests: report.ran && testSteps > 0,
+    runtime: verificationRuntimeForBlueprint(blueprint),
+    testsExecuted: testSteps,
+    testsPassed: report.passed ? testSteps : 0,
+    redTeamPassed: report.passed,
+    exitCode: report.passed ? 0 : (failedStep?.exitCode ?? 1),
+    outputSnippet: digestOverride ?? buildHealingDigest(report),
+  };
+}
+
 /* ---------------------------------- routing -------------------------------- */
 
 function buildRouteSummary(fleetPlan: FleetMissionPlan, forcedFallback: boolean): V6RouteSummary {
@@ -1396,6 +1533,187 @@ async function runPreparedTicket(prep: PreparedTicket, options: RunTicketOptions
     return finishAbortBeforeVerification(makeAbortedDispatch(errorDetail), errorDetail);
   }
 
+  const verificationTimeoutMs = Math.max(50, Math.min(300_000, Number(options.verificationTimeoutMs) || 120_000));
+
+  interface HealingAttemptOutcome {
+    accepted: boolean;
+    aborted: boolean;
+    verification?: DeterministicVerificationReport;
+    commitFiles?: string[];
+  }
+
+  /**
+   * Closed-loop deterministic healing for genuine verification failures.
+   *
+   * Time O(iterations × candidates × one verification run), bounded by
+   * HEAL_MAX_ITERATIONS=2, 6 candidates per iteration and one mandatory fresh
+   * re-verification. Space O(project file map) held only inside the sandbox.
+   * Any scope/limit/abort/re-verification failure rejects the healed state so
+   * the caller rolls back atomically with the original error code.
+   */
+  const attemptClosedLoopHealing = async (
+    sandboxWorkspace: string,
+    originalVerification: DeterministicVerificationReport,
+    originalErrorCode: string,
+    initialFilesWritten: string[],
+  ): Promise<HealingAttemptOutcome> => {
+    const sandboxRoot = sandboxDir;
+    if (!sandboxRoot) return { accepted: false, aborted: false };
+    const targetSet = new Set(ticket.files.map((file) => isSafeRelativePath(file.trim()) || file.trim()));
+    let healOutcome: HealingOutcome | null = null;
+    let reVerification: DeterministicVerificationReport | null = null;
+    let healChanged: string[] = [];
+    let failureReason = '';
+    let aborted = false;
+    let accepted = false;
+    let commitFiles: string[] = [];
+    let digestChars = 0;
+
+    try {
+      const baselineFiles = readWorkspaceFileMap(sandboxWorkspace);
+      const baselineVerification = toExecutionVerifySummary(originalVerification, blueprint);
+      digestChars = baselineVerification.outputSnippet.length;
+      const outcome = await healProject({
+        projectId: Math.max(1, ticketIndex + 1),
+        files: baselineFiles,
+        ecosystemKey: blueprint.ecosystem,
+        baselineVerification,
+        workspaceRoot: sandboxRoot,
+        maxIterations: HEAL_MAX_ITERATIONS,
+        breaker: new HealCycleBreaker(),
+        verify: async (candidateFiles, candidateWorkspaceDir) => {
+          if (options.signal?.aborted) throw new Error('HEAL_ABORTED');
+          materializeHealingCandidate(sandboxRoot, candidateWorkspaceDir, candidateFiles);
+          const candidateReport = await runDeterministicVerification({
+            workspaceDir: candidateWorkspaceDir,
+            blueprint,
+            targetFiles: ticket.files,
+            signal: options.signal,
+            timeoutMs: verificationTimeoutMs,
+            overallTimeoutMs: verificationTimeoutMs,
+            ...(options.verificationEnv ? { env: options.verificationEnv } : {}),
+          });
+          if (options.signal?.aborted) throw new Error('HEAL_ABORTED');
+          return toExecutionVerifySummary(candidateReport, blueprint);
+        },
+      });
+      healOutcome = outcome;
+      healChanged = changedFilePaths(baselineFiles, outcome.files);
+
+      if (outcome.report.status !== 'improved' || outcome.report.attempts.length === 0) {
+        failureReason = `healer ${outcome.report.status} with ${outcome.report.attempts.length} accepted attempt(s)`;
+      } else if (healChanged.length === 0) {
+        failureReason = 'healer reported no changed files';
+      } else if (healChanged.some((file) => !targetSet.has(file))) {
+        failureReason = `healer changed files outside ticket targets: ${healChanged
+          .filter((file) => !targetSet.has(file))
+          .slice(0, 5)
+          .join(', ')}`;
+      } else if (healChanged.length > HEAL_MAX_CHANGED_FILES) {
+        failureReason = `healer changed ${healChanged.length} files (limit ${HEAL_MAX_CHANGED_FILES})`;
+      } else if (
+        healChanged.reduce(
+          (sum, file) => sum + Buffer.byteLength(String(outcome.files[file] ?? ''), 'utf8'),
+          0,
+        ) > HEAL_MAX_CHANGED_BYTES
+      ) {
+        failureReason = `healer changes exceed ${HEAL_MAX_CHANGED_BYTES} bytes`;
+      } else {
+        for (const relativePath of healChanged) {
+          const content = outcome.files[relativePath];
+          if (typeof content !== 'string') {
+            throw new Error(`healer removed target file content: ${relativePath}`);
+          }
+          const realAbs = resolveExistingTarget(sandboxWorkspace, relativePath);
+          const mode = fs.lstatSync(realAbs).mode & 0o777;
+          atomicWriteFile(realAbs, Buffer.from(content, 'utf8'), mode);
+        }
+        if (options.signal?.aborted) {
+          aborted = true;
+          failureReason = 'healing aborted by caller signal before re-verification';
+        } else {
+          reVerification = await runDeterministicVerification({
+            workspaceDir: sandboxWorkspace,
+            blueprint,
+            targetFiles: ticket.files,
+            signal: options.signal,
+            timeoutMs: verificationTimeoutMs,
+            overallTimeoutMs: verificationTimeoutMs,
+            ...(options.verificationEnv ? { env: options.verificationEnv } : {}),
+          });
+          if (options.signal?.aborted) {
+            aborted = true;
+            failureReason = 'healing aborted by caller signal during re-verification';
+          } else if (reVerification.steps.length > HEAL_MAX_VERIFICATION_STAGES) {
+            failureReason = `re-verification produced ${reVerification.steps.length} stages (limit ${HEAL_MAX_VERIFICATION_STAGES})`;
+          } else if (!reVerification.passed) {
+            failureReason = `mandatory re-verification failed: ${reVerification.errorCode || 'VERIFICATION_FAILED'}`;
+          } else {
+            accepted = true;
+            commitFiles = [...new Set([...initialFilesWritten, ...healChanged])].sort();
+          }
+        }
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (options.signal?.aborted || message === 'HEAL_ABORTED') {
+        aborted = true;
+        failureReason = 'healing aborted by caller signal';
+      } else {
+        failureReason = `healing error: ${message}`;
+      }
+    }
+
+    const attemptEvidence = healOutcome
+      ? healOutcome.report.attempts.slice(0, HEAL_MAX_ITERATIONS).map((attempt) => ({
+          iteration: attempt.iteration,
+          patchId: attempt.patchId.slice(0, 120),
+          changedFiles: attempt.changedFiles.slice(0, HEAL_MAX_CHANGED_FILES),
+          accepted: attempt.accepted,
+          scoreBefore: attempt.scoreBefore,
+          scoreAfter: attempt.scoreAfter,
+          testsBefore: attempt.testsBefore,
+          testsAfter: attempt.testsAfter,
+          reason: attempt.reason.slice(0, 240),
+          issues: attempt.issues.slice(0, 6).map((issue) => ({
+            kind: issue.kind,
+            file: issue.file ? issue.file.slice(0, 160) : null,
+            line: issue.line ?? null,
+            message: issue.message.slice(0, 200),
+            evidence: issue.evidence.slice(0, 200),
+          })),
+        }))
+      : [];
+
+    audit(
+      'v6.healing',
+      {
+        status: accepted ? 'accepted' : aborted ? 'aborted' : 'rejected',
+        originalErrorCode,
+        attempts: healOutcome?.report.attempts.length ?? 0,
+        healStatus: healOutcome?.report.status ?? null,
+        initialScore: healOutcome?.report.initialScore ?? null,
+        finalScore: healOutcome?.report.finalScore ?? null,
+        changedFiles: healChanged.slice(0, HEAL_MAX_CHANGED_FILES),
+        digestChars,
+        reVerificationRan: reVerification !== null,
+        reVerificationPassed: reVerification?.passed ?? false,
+        ...(reVerification?.errorCode ? { reVerificationErrorCode: reVerification.errorCode } : {}),
+        failureReason: failureReason.slice(0, 300),
+        attemptEvidence,
+        ...(reVerification ? { reVerificationEvidence: verificationEvidence(reVerification) } : {}),
+      },
+      failureReason || healOutcome?.report.summary,
+    );
+
+    return {
+      accepted,
+      aborted,
+      ...(reVerification ? { verification: reVerification } : {}),
+      ...(commitFiles.length > 0 ? { commitFiles } : {}),
+    };
+  };
+
   try {
     const createdAt = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-v6-sandbox-'));
     sandboxDir = assertSafeCommercialTarget(createdAt, {
@@ -1523,7 +1841,6 @@ async function runPreparedTicket(prep: PreparedTicket, options: RunTicketOptions
 
     progress('deterministic_verification', 'running', leadAgentId);
     const verificationStarted = performance.now();
-    const verificationTimeoutMs = Math.max(50, Math.min(300_000, Number(options.verificationTimeoutMs) || 120_000));
 
     let verification: DeterministicVerificationReport;
     try {
@@ -1550,10 +1867,11 @@ async function runPreparedTicket(prep: PreparedTicket, options: RunTicketOptions
       };
     }
 
+    let commitFiles: string[] = [...dispatch.filesWritten];
+
     if (!verification.passed) {
       const errorCode = verification.errorCode || 'VERIFICATION_FAILED';
       const errorDetail = verification.errorDetail || verification.summary;
-      progress('deterministic_verification', 'failed', leadAgentId);
       audit(
         'v6.verification',
         {
@@ -1568,15 +1886,53 @@ async function runPreparedTicket(prep: PreparedTicket, options: RunTicketOptions
         },
         errorDetail,
       );
-      return finishRollback({
-        errorCode,
-        errorDetail,
-        dispatch,
+      // Closed-loop deterministic healing applies only to genuine
+      // verification failures — caller aborts and deadline exhaustion must
+      // roll back immediately without spawning repair work.
+      if (errorCode === 'ABORTED' || errorCode === 'VERIFICATION_TIMEOUT') {
+        progress('deterministic_verification', 'failed', leadAgentId);
+        return finishRollback({
+          errorCode,
+          errorDetail,
+          dispatch,
+          verification,
+          commit: noCommit,
+          restoredFiles: [],
+          workspaceUnchanged: true,
+        });
+      }
+      const healOutcome = await attemptClosedLoopHealing(
+        sandboxWorkspace,
         verification,
-        commit: noCommit,
-        restoredFiles: [],
-        workspaceUnchanged: true,
-      });
+        errorCode,
+        dispatch.filesWritten,
+      );
+      if (healOutcome.accepted && healOutcome.verification) {
+        verification = healOutcome.verification;
+        commitFiles = healOutcome.commitFiles ?? [...dispatch.filesWritten];
+      } else if (healOutcome.aborted) {
+        progress('deterministic_verification', 'failed', leadAgentId);
+        return finishRollback({
+          errorCode: 'ABORTED',
+          errorDetail: 'v6 execution aborted during closed-loop healing',
+          dispatch,
+          verification,
+          commit: noCommit,
+          restoredFiles: [],
+          workspaceUnchanged: true,
+        });
+      } else {
+        progress('deterministic_verification', 'failed', leadAgentId);
+        return finishRollback({
+          errorCode,
+          errorDetail,
+          dispatch,
+          verification,
+          commit: noCommit,
+          restoredFiles: [],
+          workspaceUnchanged: true,
+        });
+      }
     }
 
     progress('deterministic_verification', 'completed', leadAgentId);
@@ -1612,7 +1968,7 @@ async function runPreparedTicket(prep: PreparedTicket, options: RunTicketOptions
       realWorkspace,
       sandboxWorkspace,
       ticket.files,
-      dispatch.filesWritten,
+      commitFiles,
     );
     const commitReport: V6CommitReport = {
       attempted: true,
