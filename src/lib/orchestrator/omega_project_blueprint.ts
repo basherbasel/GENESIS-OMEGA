@@ -175,6 +175,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => l.toLowerCase() === 'gleam')) {
     plannedOutputs.push('gleam_app/gleam.toml', 'gleam_app/src/omega_app.gleam');
   }
+  if (langs.some((l) => l.toLowerCase() === 'odin')) {
+    plannedOutputs.push('odin_app/Makefile', 'odin_app/src/main.odin');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -195,6 +198,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 

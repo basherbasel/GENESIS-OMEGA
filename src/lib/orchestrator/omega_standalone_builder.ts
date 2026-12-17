@@ -1612,6 +1612,35 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('odin')) {
+    artifacts.push({
+      path: 'odin_app/Makefile',
+      language: 'Makefile',
+      code: [
+        'all: build',
+        '',
+        'build: src/main.odin',
+        '\todin build src -out:omega-app',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'odin_app/src/main.odin',
+      language: 'Odin',
+      code: [
+        'package main',
+        '',
+        'import "core:fmt"',
+        '',
+        'main :: proc() {',
+        `    service := "${safeName}"`,
+        '    fmt.printf("{\\"service\\":\\"%s\\",\\"lang\\":\\"odin\\",\\"mode\\":\\"offline\\"}\\n", service)',
+        '}',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -1678,6 +1707,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 
