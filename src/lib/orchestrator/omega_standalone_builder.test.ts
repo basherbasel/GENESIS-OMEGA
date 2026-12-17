@@ -602,3 +602,25 @@ test('buildStandaloneTarget generates V v.mod and src/main.v offline', () => {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Groovy build.gradle and src/main.groovy offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-groovy-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'groovy-worker',
+        kind: 'program',
+        idea: 'Offline Groovy JVM scripting stub',
+        languages: ['Groovy'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'groovy_app', 'build.gradle')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'groovy_app', 'src', 'main.groovy')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
