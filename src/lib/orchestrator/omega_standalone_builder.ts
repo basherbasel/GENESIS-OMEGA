@@ -328,6 +328,34 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('c#') || langs.has('csharp') || langs.has('dotnet')) {
+    artifacts.push({
+      path: 'csharp_app/app.csproj',
+      language: 'C#',
+      code: [
+        '<Project Sdk="Microsoft.NET.Sdk">',
+        '  <PropertyGroup>',
+        '    <OutputType>Exe</OutputType>',
+        '    <TargetFramework>net8.0</TargetFramework>',
+        '    <ImplicitUsings>enable</ImplicitUsings>',
+        '    <Nullable>enable</Nullable>',
+        '  </PropertyGroup>',
+        '</Project>',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'csharp_app/Program.cs',
+      language: 'C#',
+      code: [
+        'using System;',
+        '',
+        `Console.WriteLine("{\\"service\\":\\"` + safeName + `\\",\\"lang\\":\\"csharp\\",\\"mode\\":\\"offline\\"}");`,
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -394,5 +422,6 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 

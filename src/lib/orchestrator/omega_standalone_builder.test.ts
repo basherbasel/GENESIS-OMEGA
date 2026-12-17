@@ -122,3 +122,25 @@ test('buildStandaloneTarget generates Go module and main.go offline', () => {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates C# csproj and Program.cs offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-cs-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'cs-worker',
+        kind: 'program',
+        idea: 'Offline C# service stub',
+        languages: ['C#'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'csharp_app', 'app.csproj')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'csharp_app', 'Program.cs')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
