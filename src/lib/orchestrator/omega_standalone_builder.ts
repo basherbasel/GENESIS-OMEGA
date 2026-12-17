@@ -371,6 +371,42 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('zig')) {
+    artifacts.push({
+      path: 'zig_app/build.zig',
+      language: 'Zig',
+      code: [
+        'const std = @import("std");',
+        '',
+        'pub fn build(b: *std.Build) void {',
+        '    const target = b.standardTargetOptions(.{});',
+        '    const optimize = b.standardOptimizeOption(.{});',
+        '    const exe = b.addExecutable(.{',
+        `        .name = "${safeName}",`,
+        '        .root_source_file = b.path("src/main.zig"),',
+        '        .target = target,',
+        '        .optimize = optimize,',
+        '    });',
+        '    b.installArtifact(exe);',
+        '}',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'zig_app/src/main.zig',
+      language: 'Zig',
+      code: [
+        'const std = @import("std");',
+        '',
+        'pub fn main() !void {',
+        '    const stdout = std.io.getStdOut().writer();',
+        `    try stdout.print("{{\\"service\\":\\"` + safeName + `\\",\\"lang\\":\\"zig\\",\\"mode\\":\\"offline\\"}}\\n", .{});`,
+        '}',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -437,6 +473,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 

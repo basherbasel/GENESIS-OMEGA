@@ -165,3 +165,25 @@ test('buildStandaloneTarget generates Java Main.java offline', () => {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Zig build.zig and src/main.zig offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-zig-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'zig-worker',
+        kind: 'program',
+        idea: 'Offline Zig service stub',
+        languages: ['Zig'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'zig_app', 'build.zig')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'zig_app', 'src', 'main.zig')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

@@ -40,6 +40,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => l.toLowerCase() === 'java')) {
     plannedOutputs.push('java_app/Main.java');
   }
+  if (langs.some((l) => l.toLowerCase() === 'zig')) {
+    plannedOutputs.push('zig_app/build.zig', 'zig_app/src/main.zig');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -60,6 +63,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 
