@@ -1,0 +1,53 @@
+﻿import type { ProjectTargetKind } from './omega_standalone_builder.js';
+
+export interface ProjectBlueprintPlan {
+  projectName: string;
+  kind: ProjectTargetKind;
+  idea: string;
+  languages: string[];
+  memoryCeilingMb: number;
+  maxDurationMs: number;
+  acceptanceGates: string[];
+  plannedOutputs: string[];
+}
+
+export function createProjectBlueprint(input: {
+  name: string;
+  kind: ProjectTargetKind;
+  idea: string;
+  languages: string[];
+  memoryCeilingMb?: number;
+  maxDurationMs?: number;
+}): ProjectBlueprintPlan {
+  const safeName = input.name.trim().replace(/[^a-zA-Z0-9_-]+/g, '-') || 'omega-app';
+  const langs = input.languages.length > 0 ? input.languages : ['TypeScript', 'Python'];
+
+  const plannedOutputs: string[] = ['BUILD_REPORT.json'];
+  if (input.kind === 'server') plannedOutputs.push('server.mjs');
+  if (input.kind === 'website') plannedOutputs.push('index.html');
+  if (input.kind === 'data') plannedOutputs.push('dataset_schema.sql');
+  if (input.kind === 'math') plannedOutputs.push('math_kernel.py');
+  if (input.kind === 'assembly') plannedOutputs.push('asm/kernel_stub.s');
+  if (langs.some((l) => l.toLowerCase().includes('c++') || l.toLowerCase() === 'cpp')) {
+    plannedOutputs.push('native/core.cpp');
+  }
+  if (langs.some((l) => l.toLowerCase() === 'rust')) {
+    plannedOutputs.push('rust_core/src/main.rs');
+  }
+
+  return {
+    projectName: safeName,
+    kind: input.kind,
+    idea: input.idea.trim() || 'Offline autonomous target',
+    languages: langs,
+    memoryCeilingMb: Math.min(Math.max(input.memoryCeilingMb ?? 2048, 128), 2048),
+    maxDurationMs: Math.min(Math.max(input.maxDurationMs ?? 30000, 1000), 120000),
+    acceptanceGates: [
+      'MEMORY_BUDGET_GUARD_PASS',
+      'PATH_TRAVERSAL_CLEAN',
+      'SECRET_HYGIENE_CLEAN',
+      'DETERMINISTIC_ATOMIC_WRITE',
+    ],
+    plannedOutputs: Array.from(new Set(plannedOutputs)),
+  };
+}
