@@ -482,6 +482,35 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('haskell') || langs.has('hs')) {
+    artifacts.push({
+      path: 'haskell_app/omega-app.cabal',
+      language: 'Haskell',
+      code: [
+        'cabal-version: 3.0',
+        `name: ${safeName.replace(/[^a-z0-9-]/gi, '-').toLowerCase()}`,
+        'version: 0.1.0.0',
+        '',
+        'executable omega-app',
+        '  main-is: Main.hs',
+        '  build-depends: base >=4.16 && <5',
+        '  default-language: Haskell2010',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'haskell_app/Main.hs',
+      language: 'Haskell',
+      code: [
+        'module Main where',
+        '',
+        'main :: IO ()',
+        `main = putStrLn "{\\"service\\":\\"` + safeName + `\\",\\"lang\\":\\"haskell\\",\\"mode\\":\\"offline\\"}"`,
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -548,6 +577,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 

@@ -252,3 +252,25 @@ test('buildStandaloneTarget generates Elixir mix.exs and lib/main.ex offline', (
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Haskell cabal file and Main.hs offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-haskell-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'haskell-worker',
+        kind: 'program',
+        idea: 'Offline Haskell service stub',
+        languages: ['Haskell'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'haskell_app', 'omega-app.cabal')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'haskell_app', 'Main.hs')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
