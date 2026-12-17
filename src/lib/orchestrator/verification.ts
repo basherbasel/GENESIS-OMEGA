@@ -19,6 +19,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { sanitizeCommercialChildEnv } from '../commercial/blueprint_factory';
+import { killProcessTree } from '../runtime/resilience_guard';
 import { isSafeRelativePath } from '../security';
 
 export type VerificationErrorCode =
@@ -86,6 +87,8 @@ export interface RunDeterministicVerificationParams {
   signal?: AbortSignal;
   /** Per-step timeout in milliseconds (default 120s). */
   timeoutMs?: number;
+  /** Optional wall-clock deadline across the entire plan; maps to VERIFICATION_TIMEOUT. */
+  overallTimeoutMs?: number;
   /** Test-only overrides merged into the sanitized child environment. */
   env?: NodeJS.ProcessEnv;
 }
@@ -201,6 +204,7 @@ function spawnBounded(
     let child: ReturnType<typeof spawn> | undefined;
 
     let killTimer: NodeJS.Timeout | undefined;
+    let treeKillStarted = false;
     const finish = (outcome: Omit<SpawnOutcome, 'durationMs' | 'stdout' | 'stderr' | 'stdoutTruncated' | 'stderrTruncated' | 'timedOut' | 'aborted'>) => {
       if (settled) return;
       settled = true;
@@ -220,15 +224,40 @@ function spawnBounded(
     };
 
     const killChild = () => {
-      try {
-        child?.kill('SIGKILL');
-      } catch {
-        // The process may already have exited.
+      if (settled) return;
+      const pid = child?.pid;
+      if (pid && !treeKillStarted) {
+        treeKillStarted = true;
+        // Terminate the whole process tree (taskkill /T on Windows, process
+        // group on POSIX) so verification grandchildren cannot keep pipes open.
+        void killProcessTree(pid)
+          .then((result) => {
+            if (!result.killed) {
+              try {
+                child?.kill('SIGKILL');
+              } catch {
+                // The process may already have exited.
+              }
+            }
+          })
+          .catch(() => {
+            try {
+              child?.kill('SIGKILL');
+            } catch {
+              // The process may already have exited.
+            }
+          });
+      } else if (!pid) {
+        try {
+          child?.kill('SIGKILL');
+        } catch {
+          // The process may already have exited.
+        }
       }
       if (!killTimer) {
         killTimer = setTimeout(() => {
           finish({ exitCode: null, signal: 'SIGKILL' });
-        }, 500);
+        }, 2_000);
         killTimer.unref?.();
       }
     };
@@ -267,6 +296,7 @@ function spawnBounded(
         env: options.env,
         shell: false,
         windowsHide: true,
+        detached: process.platform !== 'win32',
         stdio: ['ignore', 'pipe', 'pipe'],
       });
     } catch (err) {
@@ -335,18 +365,41 @@ function walkFiles(workspaceDir: string, extensions: string[]): string[] {
   return found.sort((a, b) => a.localeCompare(b));
 }
 
+function isCanonicalWithin(rootReal: string, candidateReal: string): boolean {
+  const rel = path.relative(rootReal, candidateReal);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
 function resolveWorkspaceFile(workspaceDir: string, relativePath: string): string {
   const safe = isSafeRelativePath(relativePath);
   if (!safe) throw new VerificationError('TEST_FILE_MISSING', `unsafe workspace path: ${String(relativePath).slice(0, 160)}`);
-  const absolute = path.resolve(workspaceDir, ...safe.split('/'));
-  const rel = path.relative(workspaceDir, absolute);
-  if (rel.startsWith('..') || path.isAbsolute(rel)) {
+  const realRoot = fs.realpathSync(workspaceDir);
+  const segments = safe.split('/');
+  let current = realRoot;
+  for (const segment of segments) {
+    current = path.join(current, segment);
+    let stat: fs.Stats;
+    try {
+      stat = fs.lstatSync(current);
+    } catch {
+      throw new VerificationError('TEST_FILE_MISSING', `file does not exist in workspace: ${safe}`);
+    }
+    if (stat.isSymbolicLink()) {
+      throw new VerificationError('TEST_FILE_MISSING', `symlink is forbidden in verification path: ${safe}`);
+    }
+  }
+  const absolute = path.resolve(realRoot, ...segments);
+  if (!isCanonicalWithin(realRoot, absolute)) {
     throw new VerificationError('TEST_FILE_MISSING', `path escapes workspace: ${safe}`);
   }
-  if (!fs.existsSync(absolute) || !fs.statSync(absolute).isFile()) {
+  const realTarget = fs.realpathSync(absolute);
+  if (!isCanonicalWithin(realRoot, realTarget)) {
+    throw new VerificationError('TEST_FILE_MISSING', `canonical path escapes workspace: ${safe}`);
+  }
+  if (!fs.statSync(realTarget).isFile()) {
     throw new VerificationError('TEST_FILE_MISSING', `file does not exist in workspace: ${safe}`);
   }
-  return absolute;
+  return realTarget;
 }
 
 function safeTargetFiles(targetFiles: string[]): string[] {
@@ -420,19 +473,25 @@ function resolveTsTools(): { tsxLoaderUrl: string; tscBin: string; typeRoots: st
   };
 }
 
+function verificationAbortError(signal: AbortSignal | undefined, fallback: string): VerificationError {
+  const reason = signal?.reason;
+  if (reason instanceof VerificationError) return reason;
+  return new VerificationError('ABORTED', fallback);
+}
+
 async function resolvePythonTool(ctx: RunContext): Promise<PythonTools> {
   const explicit = String(ctx.env.OMEGA_PYTHON || '').trim();
   const candidates = explicit ? [explicit] : ['python3', 'python'];
   const details: string[] = [];
   for (const candidate of candidates) {
-    if (ctx.signal?.aborted) throw new VerificationError('ABORTED', 'verification aborted while probing Python');
+    if (ctx.signal?.aborted) throw verificationAbortError(ctx.signal, 'verification aborted while probing Python');
     const probe = await spawnBounded(candidate, ['--version'], {
       cwd: ctx.workspaceDir,
       env: ctx.env,
       timeoutMs: Math.min(ctx.timeoutMs, PROBE_TIMEOUT_MS),
       signal: ctx.signal,
     });
-    if (probe.aborted) throw new VerificationError('ABORTED', 'verification aborted while probing Python');
+    if (probe.aborted) throw verificationAbortError(ctx.signal, 'verification aborted while probing Python');
     const versionText = `${probe.stdout}\n${probe.stderr}`.trim();
     if (!probe.spawnErrorCode && !probe.timedOut && probe.exitCode === 0 && /Python\s+\d+\.\d+/i.test(versionText)) {
       return { command: candidate };
@@ -678,8 +737,8 @@ function addCSteps(planned: PlannedStep[], workspaceDir: string, targets: string
     id: 'c_syntax',
     title: 'C17 syntax check',
     kind: 'syntax_check',
-    display: displayCommand('cc', syntaxArgs),
-    spawn: { command: 'cc', args: syntaxArgs },
+    display: displayCommand(compileTokens[0], syntaxArgs),
+    spawn: { command: compileTokens[0], args: syntaxArgs },
     failureCode: 'SYNTAX_CHECK_FAILED',
   });
 
@@ -782,7 +841,12 @@ async function planSteps(
   return planned;
 }
 
-function emptyStep(command: string, title: string): VerificationStepResult {
+function unstartedStep(
+  command: string,
+  title: string,
+  errorCode: VerificationErrorCode,
+  errorDetail: string,
+): VerificationStepResult {
   return {
     id: 'aborted',
     title,
@@ -796,8 +860,8 @@ function emptyStep(command: string, title: string): VerificationStepResult {
     stdoutTruncated: false,
     stderrTruncated: false,
     passed: false,
-    errorCode: 'ABORTED',
-    errorDetail: 'verification aborted before the step started',
+    errorCode,
+    errorDetail,
   };
 }
 
@@ -812,13 +876,47 @@ export async function runDeterministicVerification(
   const started = performance.now();
   const command = String(params.blueprint?.testCommand || '');
   const workspaceDir = path.resolve(String(params.workspaceDir || ''));
-  const timeoutMs = Math.max(50, Math.floor(Number(params.timeoutMs) || DEFAULT_STEP_TIMEOUT_MS));
+  const stepTimeoutMs = Math.max(50, Math.floor(Number(params.timeoutMs) || DEFAULT_STEP_TIMEOUT_MS));
+  const rawOverallTimeout = Number(params.overallTimeoutMs);
+  const overallTimeoutMs =
+    params.overallTimeoutMs !== undefined && Number.isFinite(rawOverallTimeout) && rawOverallTimeout > 0
+      ? Math.max(50, Math.floor(rawOverallTimeout))
+      : 0;
   const env = sanitizeCommercialChildEnv({ ...process.env, ...(params.env || {}) });
   // Node's test runner propagates NODE_TEST_CONTEXT to children, which causes
   // a spawned `node --test` to skip executing test files and exit 0.
   delete env.NODE_TEST_CONTEXT;
   delete env.NODE_TEST_REPORTER;
-  const ctx: RunContext = { workspaceDir, env, signal: params.signal, timeoutMs };
+  const controller = new AbortController();
+  let overallTimedOut = false;
+  let overallTimer: NodeJS.Timeout | undefined;
+  const onCallerAbort = () => controller.abort(params.signal?.reason);
+  if (params.signal) {
+    if (params.signal.aborted) controller.abort(params.signal.reason);
+    else params.signal.addEventListener('abort', onCallerAbort, { once: true });
+  }
+  if (overallTimeoutMs > 0) {
+    overallTimer = setTimeout(() => {
+      overallTimedOut = true;
+      controller.abort(
+        new VerificationError(
+          'VERIFICATION_TIMEOUT',
+          `verification exceeded overall timeout of ${overallTimeoutMs}ms`,
+        ),
+      );
+    }, overallTimeoutMs);
+    overallTimer.unref?.();
+  }
+  const currentAbortError = (fallback: string): VerificationError => {
+    if (overallTimedOut) {
+      return new VerificationError(
+        'VERIFICATION_TIMEOUT',
+        `verification exceeded overall timeout of ${overallTimeoutMs}ms`,
+      );
+    }
+    return verificationAbortError(controller.signal, fallback);
+  };
+  const ctx: RunContext = { workspaceDir, env, signal: controller.signal, timeoutMs: stepTimeoutMs };
   const steps: VerificationStepResult[] = [];
 
   const buildReport = (passed: boolean, errorCode?: VerificationErrorCode, errorDetail?: string): DeterministicVerificationReport => ({
@@ -845,12 +943,13 @@ export async function runDeterministicVerification(
     const planned = await planSteps(workspaceDir, params.blueprint, targets, ctx);
 
     for (const step of planned) {
-      if (params.signal?.aborted) {
-        const abortedStep = emptyStep(step.display, step.title);
+      if (controller.signal.aborted) {
+        const abortErr = currentAbortError('verification aborted by caller signal before the next step');
+        const abortedStep = unstartedStep(step.display, step.title, abortErr.code, abortErr.message);
         abortedStep.id = step.id;
         abortedStep.kind = step.kind;
         steps.push(abortedStep);
-        return buildReport(false, 'ABORTED', 'verification aborted by caller signal');
+        return buildReport(false, abortErr.code, abortErr.message);
       }
 
       if (step.inProcess) {
@@ -912,8 +1011,8 @@ export async function runDeterministicVerification(
       const outcome = await spawnBounded(spawnSpec!.command, spawnSpec!.args, {
         cwd: workspaceDir,
         env,
-        timeoutMs,
-        signal: params.signal,
+        timeoutMs: stepTimeoutMs,
+        signal: controller.signal,
       });
 
       const result: VerificationStepResult = {
@@ -932,11 +1031,12 @@ export async function runDeterministicVerification(
       };
 
       if (outcome.aborted) {
-        result.errorCode = 'ABORTED';
-        result.errorDetail = 'verification aborted by caller signal';
+        const abortErr = currentAbortError('verification aborted by caller signal');
+        result.errorCode = abortErr.code;
+        result.errorDetail = abortErr.message;
       } else if (outcome.timedOut) {
         result.errorCode = 'VERIFICATION_TIMEOUT';
-        result.errorDetail = `${step.title} exceeded ${timeoutMs}ms`;
+        result.errorDetail = `${step.title} exceeded ${stepTimeoutMs}ms`;
       } else if (outcome.spawnErrorCode) {
         result.errorCode = 'VERIFICATION_TOOL_MISSING';
         result.errorDetail = `${spawnSpec!.command}: ${outcome.spawnErrorMessage || outcome.spawnErrorCode}`;
@@ -988,5 +1088,8 @@ export async function runDeterministicVerification(
       return buildReport(false, err.code, err.message);
     }
     return buildReport(false, 'VERIFICATION_FAILED', err instanceof Error ? err.message : String(err));
+  } finally {
+    if (overallTimer) clearTimeout(overallTimer);
+    params.signal?.removeEventListener('abort', onCallerAbort);
   }
 }

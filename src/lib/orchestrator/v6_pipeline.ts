@@ -378,6 +378,20 @@ function parseTicketObject(raw: unknown, code: V6PipelineErrorCode, label: strin
   };
 }
 
+function parsePlanCount(rawValue: unknown, field: string, fallback: number): number {
+  if (rawValue === undefined) return fallback;
+  if (typeof rawValue !== 'number' || !Number.isFinite(rawValue) || rawValue < 0) {
+    throw new V6PipelineError('INVALID_PLAN', `${field} must be a non-negative finite number`);
+  }
+  return Math.floor(rawValue);
+}
+
+/**
+ * Validates a supplied plan's ticket DAG and phase hierarchy fail-closed.
+ * Dependencies must reference earlier tickets only, every ticket must be
+ * assigned to the phase matching its own phase, and phase metadata must be
+ * internally consistent. Time O(tickets + phase assignments); space O(plan).
+ */
 function parsePlanObject(raw: unknown): CommercialMissionPlan {
   if (!isPlainObject(raw)) throw new V6PipelineError('INVALID_PLAN', 'plan must be an object');
   const id = requireNonEmptyString(raw.id, 'plan.id', 'INVALID_PLAN');
@@ -385,28 +399,128 @@ function parsePlanObject(raw: unknown): CommercialMissionPlan {
   if (typeof raw.brief !== 'string') throw new V6PipelineError('INVALID_PLAN', 'plan.brief must be a string');
   const targetLang = requireNonEmptyString(raw.targetLang, 'plan.targetLang', 'INVALID_PLAN');
   if (!Array.isArray(raw.phases)) throw new V6PipelineError('INVALID_PLAN', 'plan.phases must be an array');
+  if (raw.phases.length > COMMERCIAL_PHASES.length) {
+    throw new V6PipelineError('INVALID_PLAN', `plan.phases exceeds ${COMMERCIAL_PHASES.length} phases`);
+  }
   if (!Array.isArray(raw.tickets) || raw.tickets.length === 0) {
     throw new V6PipelineError('INVALID_PLAN', 'plan.tickets must be a non-empty array');
   }
   if (raw.tickets.length > 64) throw new V6PipelineError('INVALID_PLAN', 'plan.tickets exceeds 64 tickets');
+
   const tickets: MicroTicket[] = [];
-  const ids = new Set<string>();
+  const ticketsById = new Map<string, MicroTicket>();
+  const earlierIds = new Set<string>();
   for (let index = 0; index < raw.tickets.length; index += 1) {
-    const ticket = parseTicketObject(raw.tickets[index], 'INVALID_PLAN', `plan.tickets[${index}]`);
-    if (ids.has(ticket.id)) throw new V6PipelineError('INVALID_PLAN', `duplicate ticket id in plan: ${ticket.id}`);
-    ids.add(ticket.id);
+    const parsed = parseTicketObject(raw.tickets[index], 'INVALID_PLAN', `plan.tickets[${index}]`);
+    if (ticketsById.has(parsed.id)) {
+      throw new V6PipelineError('INVALID_PLAN', `duplicate ticket id in plan: ${parsed.id}`);
+    }
+    const seenDeps = new Set<string>();
+    const normalizedDeps: string[] = [];
+    for (const rawDep of parsed.dependsOn) {
+      const dep = rawDep.trim();
+      if (!dep) {
+        throw new V6PipelineError('INVALID_PLAN', `plan.tickets[${index}].dependsOn contains an empty ticket id`);
+      }
+      if (seenDeps.has(dep)) {
+        throw new V6PipelineError('INVALID_PLAN', `plan.tickets[${index}].dependsOn has duplicate dependency: ${dep}`);
+      }
+      seenDeps.add(dep);
+      if (dep === parsed.id) {
+        throw new V6PipelineError('INVALID_PLAN', `ticket ${parsed.id} cannot depend on itself`);
+      }
+      if (!earlierIds.has(dep)) {
+        throw new V6PipelineError(
+          'INVALID_PLAN',
+          `ticket ${parsed.id} dependsOn ${dep}, which is not an earlier ticket in plan`,
+        );
+      }
+      normalizedDeps.push(dep);
+    }
+    const ticket: MicroTicket = { ...parsed, dependsOn: normalizedDeps };
     tickets.push(ticket);
+    ticketsById.set(ticket.id, ticket);
+    earlierIds.add(ticket.id);
   }
-  const totalFiles = Number.isFinite(Number(raw.totalFiles)) && Number(raw.totalFiles) >= 0 ? Math.floor(Number(raw.totalFiles)) : new Set(tickets.flatMap((ticket) => ticket.files)).size;
-  const maxPromptChars = Number.isFinite(Number(raw.maxPromptChars)) && Number(raw.maxPromptChars) >= 0
-    ? Math.floor(Number(raw.maxPromptChars))
-    : tickets.reduce((max, ticket) => Math.max(max, ticket.prompt.length), 0);
+
+  const phases: CommercialMissionPlan['phases'] = [];
+  const phaseIds = new Set<string>();
+  const assignedTickets = new Set<string>();
+  for (let phaseIndex = 0; phaseIndex < raw.phases.length; phaseIndex += 1) {
+    const rawPhase = raw.phases[phaseIndex];
+    const label = `plan.phases[${phaseIndex}]`;
+    if (!isPlainObject(rawPhase)) throw new V6PipelineError('INVALID_PLAN', `${label} must be an object`);
+    const phaseId = rawPhase.id;
+    if (typeof phaseId !== 'string' || !COMMERCIAL_PHASES.includes(phaseId as MicroTicket['phase'])) {
+      throw new V6PipelineError('INVALID_PLAN', `${label}.id must be one of ${COMMERCIAL_PHASES.join(', ')}`);
+    }
+    if (phaseIds.has(phaseId)) {
+      throw new V6PipelineError('INVALID_PLAN', `duplicate phase id in plan: ${phaseId}`);
+    }
+    phaseIds.add(phaseId);
+    const titleEn = requireNonEmptyString(rawPhase.titleEn, `${label}.titleEn`, 'INVALID_PLAN').slice(0, 300);
+    const titleAr = requireNonEmptyString(rawPhase.titleAr, `${label}.titleAr`, 'INVALID_PLAN').slice(0, 300);
+    if (typeof rawPhase.fileCount !== 'number' || !Number.isFinite(rawPhase.fileCount) || rawPhase.fileCount < 0) {
+      throw new V6PipelineError('INVALID_PLAN', `${label}.fileCount must be a non-negative finite number`);
+    }
+    const fileCount = Math.floor(rawPhase.fileCount);
+    if (!Array.isArray(rawPhase.ticketIds) || rawPhase.ticketIds.some((item) => typeof item !== 'string')) {
+      throw new V6PipelineError('INVALID_PLAN', `${label}.ticketIds must be an array of strings`);
+    }
+    const ticketIds: string[] = [];
+    const phaseFiles = new Set<string>();
+    for (let ticketIndex = 0; ticketIndex < rawPhase.ticketIds.length; ticketIndex += 1) {
+      const ticketId = String(rawPhase.ticketIds[ticketIndex]).trim();
+      if (!ticketId) throw new V6PipelineError('INVALID_PLAN', `${label}.ticketIds[${ticketIndex}] is empty`);
+      const ticket = ticketsById.get(ticketId);
+      if (!ticket) {
+        throw new V6PipelineError('INVALID_PLAN', `${label}.ticketIds[${ticketIndex}] references unknown ticket: ${ticketId}`);
+      }
+      if (assignedTickets.has(ticketId)) {
+        throw new V6PipelineError('INVALID_PLAN', `ticket ${ticketId} is assigned to more than one phase`);
+      }
+      if (ticket.phase !== phaseId) {
+        throw new V6PipelineError(
+          'INVALID_PLAN',
+          `${label}.ticketIds[${ticketIndex}] ticket ${ticketId} belongs to phase ${ticket.phase}, not ${phaseId}`,
+        );
+      }
+      assignedTickets.add(ticketId);
+      ticketIds.push(ticketId);
+      for (const file of ticket.files) phaseFiles.add(file);
+    }
+    if (fileCount !== phaseFiles.size) {
+      throw new V6PipelineError(
+        'INVALID_PLAN',
+        `${label}.fileCount (${fileCount}) does not match unique ticket files (${phaseFiles.size})`,
+      );
+    }
+    phases.push({
+      id: phaseId as MicroTicket['phase'],
+      titleAr,
+      titleEn,
+      ticketIds,
+      fileCount,
+    });
+  }
+  const missingTickets = tickets.filter((ticket) => !assignedTickets.has(ticket.id)).map((ticket) => ticket.id);
+  if (missingTickets.length > 0) {
+    throw new V6PipelineError('INVALID_PLAN', `plan.phases does not cover tickets: ${missingTickets.join(', ')}`);
+  }
+
+  const uniqueFiles = new Set(tickets.flatMap((ticket) => ticket.files)).size;
+  const computedMaxPrompt = tickets.reduce((max, ticket) => Math.max(max, ticket.prompt.length), 0);
+  const totalFiles = parsePlanCount(raw.totalFiles, 'plan.totalFiles', uniqueFiles);
+  const maxPromptChars = parsePlanCount(raw.maxPromptChars, 'plan.maxPromptChars', computedMaxPrompt);
+  if (raw.createdAt !== undefined && typeof raw.createdAt !== 'string') {
+    throw new V6PipelineError('INVALID_PLAN', 'plan.createdAt must be a string when provided');
+  }
   return {
     id,
     blueprintId,
     brief: raw.brief,
     targetLang,
-    phases: raw.phases as CommercialMissionPlan['phases'],
+    phases,
     tickets,
     totalFiles,
     maxPromptChars,
@@ -929,6 +1043,21 @@ function makeTicketBase(prep: PreparedTicket, agentId: FleetAgentId, routing: V6
   };
 }
 
+/** Compact forensic evidence for audit entries; never includes unbounded output. */
+function verificationEvidence(verification: DeterministicVerificationReport) {
+  return verification.steps.map((step) => ({
+    id: step.id,
+    kind: step.kind,
+    passed: step.passed,
+    exitCode: step.exitCode,
+    signal: step.signal,
+    durationMs: step.durationMs,
+    stdoutTruncated: step.stdoutTruncated,
+    stderrTruncated: step.stderrTruncated,
+    errorCode: step.errorCode ?? null,
+  }));
+}
+
 async function runPreparedTicket(prep: PreparedTicket, options: RunTicketOptions): Promise<V6TicketExecutionReport> {
   const { blueprint, plan, ticket, ticketIndex, realWorkspace, baseRoots } = prep;
   const deps = options.deps || {};
@@ -938,15 +1067,24 @@ async function runPreparedTicket(prep: PreparedTicket, options: RunTicketOptions
   const auditTarget = `${plan.id}/${ticket.id}`;
 
   const emitEvent = (event: V6PipelineEvent): void => {
-    deps.onEvent?.(event);
+    try {
+      deps.onEvent?.(event);
+    } catch {
+      // Telemetry observers are isolated: a broken SSE/UI listener must never
+      // abort verification or leave a committed ticket without a report.
+    }
   };
   const audit = (action: string, outcome: unknown, detail?: string): void => {
-    deps.audit?.({
-      action,
-      target: auditTarget,
-      outcome,
-      ...(detail ? { detail: detail.slice(0, 800) } : {}),
-    });
+    try {
+      deps.audit?.({
+        action,
+        target: auditTarget,
+        outcome,
+        ...(detail ? { detail: detail.slice(0, 800) } : {}),
+      });
+    } catch {
+      // Audit sink failures are swallowed for the same isolation guarantee.
+    }
   };
   const progress = (
     phase: V6ProgressPhase,
@@ -1151,6 +1289,7 @@ async function runPreparedTicket(prep: PreparedTicket, options: RunTicketOptions
         files: report.filesWritten,
         verificationRan: true,
         steps: input.verification.steps.length,
+        evidence: verificationEvidence(input.verification),
         method: input.commit.method,
       },
       ticket.titleEn,
@@ -1192,6 +1331,71 @@ async function runPreparedTicket(prep: PreparedTicket, options: RunTicketOptions
     durationMs: 0,
   };
 
+  const makeAbortedDispatch = (errorDetail: string, workspaceDir?: string): FleetDispatchReport => {
+    const now = new Date().toISOString();
+    return {
+      contract: FLEET_CONTRACT_VERSION,
+      planId: routing.fleetPlan.id,
+      mode: 'implement',
+      ...(workspaceDir ? { workspaceDir } : {}),
+      startedAt: now,
+      finishedAt: now,
+      stages: [],
+      filesWritten: [],
+      passed: false,
+      verificationRan: false,
+      errorCode: 'ABORTED',
+      errorDetail: errorDetail.slice(0, 800),
+    };
+  };
+
+  const makeSkippedVerification = (summary: string, errorDetail: string): DeterministicVerificationReport => ({
+    ran: false,
+    passed: false,
+    command: blueprint.testCommand,
+    steps: [],
+    durationMs: 0,
+    summary,
+    errorDetail: errorDetail.slice(0, 2_000),
+  });
+
+  const finishAbortBeforeVerification = (
+    dispatch: FleetDispatchReport,
+    errorDetail: string,
+  ): V6TicketExecutionReport => {
+    const verification = makeSkippedVerification(
+      'Skipped: execution aborted (ABORTED) before deterministic verification.',
+      errorDetail,
+    );
+    audit(
+      'v6.verification',
+      {
+        ran: false,
+        passed: false,
+        skipped: true,
+        steps: 0,
+        evidence: [],
+        errorCode: 'ABORTED',
+        durationMs: 0,
+      },
+      errorDetail,
+    );
+    return finishRollback({
+      errorCode: 'ABORTED',
+      errorDetail,
+      dispatch,
+      verification,
+      commit: noCommit,
+      restoredFiles: [],
+      workspaceUnchanged: true,
+    });
+  };
+
+  if (options.signal?.aborted) {
+    const errorDetail = 'v6 execution aborted before sandbox dispatch';
+    return finishAbortBeforeVerification(makeAbortedDispatch(errorDetail), errorDetail);
+  }
+
   try {
     const createdAt = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-v6-sandbox-'));
     sandboxDir = assertSafeCommercialTarget(createdAt, {
@@ -1201,14 +1405,23 @@ async function runPreparedTicket(prep: PreparedTicket, options: RunTicketOptions
     const sandboxRoots = uniqueWorkspaceRoots(baseRoots, path.resolve(os.tmpdir()));
     const sandboxWorkspace = sandboxDir;
 
+    if (options.signal?.aborted) {
+      const errorDetail = 'v6 execution aborted after sandbox clone before dispatch';
+      return finishAbortBeforeVerification(makeAbortedDispatch(errorDetail), errorDetail);
+    }
+
     const dispatchDeps: FleetDispatchDeps = {
       ...(deps.synthesize ? { synthesize: deps.synthesize } : {}),
       ...(deps.resolveModel ? { resolveModel: deps.resolveModel } : {}),
       audit: (entry) => {
-        deps.audit?.(entry);
+        try {
+          deps.audit?.(entry);
+        } catch {
+          // Keep dispatcher audit isolated from the orchestrator observer contract.
+        }
       },
       onEvent: (event) => {
-        deps.onEvent?.(event);
+        emitEvent(event);
       },
       onPhase: (phaseEvent: FleetPhaseEvent) => {
         const phase: V6ProgressPhase =
@@ -1275,15 +1488,10 @@ async function runPreparedTicket(prep: PreparedTicket, options: RunTicketOptions
     if (!dispatch.passed) {
       const errorCode = dispatch.errorCode || 'DISPATCH_FAILED';
       const errorDetail = dispatch.errorDetail || 'fleet dispatch failed before deterministic verification';
-      const skippedVerification: DeterministicVerificationReport = {
-        ran: false,
-        passed: false,
-        command: blueprint.testCommand,
-        steps: [],
-        durationMs: 0,
-        summary: `Skipped: fleet dispatch failed (${errorCode}) before deterministic verification.`,
-        errorDetail: errorDetail.slice(0, 2_000),
-      };
+      const skippedVerification = makeSkippedVerification(
+        `Skipped: fleet dispatch failed (${errorCode}) before deterministic verification.`,
+        errorDetail,
+      );
       audit(
         'v6.verification',
         {
@@ -1291,6 +1499,7 @@ async function runPreparedTicket(prep: PreparedTicket, options: RunTicketOptions
           passed: false,
           skipped: true,
           steps: 0,
+          evidence: [],
           errorCode,
           durationMs: 0,
         },
@@ -1307,19 +1516,14 @@ async function runPreparedTicket(prep: PreparedTicket, options: RunTicketOptions
       });
     }
 
+    if (options.signal?.aborted) {
+      const errorDetail = 'v6 execution aborted before deterministic verification';
+      return finishAbortBeforeVerification(dispatch, errorDetail);
+    }
+
     progress('deterministic_verification', 'running', leadAgentId);
     const verificationStarted = performance.now();
     const verificationTimeoutMs = Math.max(50, Math.min(300_000, Number(options.verificationTimeoutMs) || 120_000));
-    const verController = new AbortController();
-    const onVerOuterAbort = () => verController.abort(options.signal?.reason);
-    if (options.signal) {
-      if (options.signal.aborted) verController.abort(options.signal.reason);
-      else options.signal.addEventListener('abort', onVerOuterAbort, { once: true });
-    }
-    const verTimer = setTimeout(() => {
-      verController.abort(new Error('V6_VERIFICATION_TIMEOUT'));
-    }, verificationTimeoutMs);
-    verTimer.unref?.();
 
     let verification: DeterministicVerificationReport;
     try {
@@ -1327,8 +1531,9 @@ async function runPreparedTicket(prep: PreparedTicket, options: RunTicketOptions
         workspaceDir: sandboxWorkspace,
         blueprint,
         targetFiles: ticket.files,
-        signal: verController.signal,
+        signal: options.signal,
         timeoutMs: verificationTimeoutMs,
+        overallTimeoutMs: verificationTimeoutMs,
         ...(options.verificationEnv ? { env: options.verificationEnv } : {}),
       });
     } catch (err) {
@@ -1343,9 +1548,6 @@ async function runPreparedTicket(prep: PreparedTicket, options: RunTicketOptions
         errorCode: 'VERIFICATION_FAILED',
         errorDetail: detail,
       };
-    } finally {
-      clearTimeout(verTimer);
-      options.signal?.removeEventListener('abort', onVerOuterAbort);
     }
 
     if (!verification.passed) {
@@ -1360,6 +1562,7 @@ async function runPreparedTicket(prep: PreparedTicket, options: RunTicketOptions
           skipped: false,
           steps: verification.steps.length,
           failedStep: verification.steps.find((step) => !step.passed)?.id ?? null,
+          evidence: verificationEvidence(verification),
           errorCode,
           durationMs: verification.durationMs,
         },
@@ -1385,11 +1588,25 @@ async function runPreparedTicket(prep: PreparedTicket, options: RunTicketOptions
         skipped: false,
         steps: verification.steps.length,
         failedStep: null,
+        evidence: verificationEvidence(verification),
         errorCode: null,
         durationMs: verification.durationMs,
       },
       verification.summary,
     );
+
+    if (options.signal?.aborted) {
+      const errorDetail = 'v6 execution aborted before atomic commit';
+      return finishRollback({
+        errorCode: 'ABORTED',
+        errorDetail,
+        dispatch,
+        verification,
+        commit: noCommit,
+        restoredFiles: [],
+        workspaceUnchanged: true,
+      });
+    }
 
     const commitOutcome = commitAcceptedFiles(
       realWorkspace,
@@ -1488,6 +1705,7 @@ export async function executeV6Batch(params: ExecuteV6BatchParams): Promise<V6Ba
   };
 
   for (let index = 0; index < plan.tickets.length; index += 1) {
+    if (params.signal?.aborted) break;
     const prep: PreparedTicket = {
       blueprint,
       plan,
@@ -1508,10 +1726,16 @@ export async function executeV6Batch(params: ExecuteV6BatchParams): Promise<V6Ba
   const passed = executedTickets === totalTickets && acceptedTickets === totalTickets && reports.every((report) => report.passed);
   const filesWritten = [...new Set(reports.filter((report) => report.accepted).flatMap((report) => report.filesWritten))].sort();
   const failed = reports.find((report) => !report.passed);
-  const errorCode = passed ? undefined : failed?.errorCode || 'V6_BATCH_INCOMPLETE';
+  const abortedBeforeNextTicket = Boolean(params.signal?.aborted) && !failed && !passed;
+  const errorCode = passed
+    ? undefined
+    : failed?.errorCode || (abortedBeforeNextTicket ? 'ABORTED' : 'V6_BATCH_INCOMPLETE');
   const errorDetail = passed
     ? undefined
-    : failed?.errorDetail || `batch stopped after ${executedTickets} of ${totalTickets} tickets`;
+    : failed?.errorDetail ||
+      (abortedBeforeNextTicket
+        ? `batch aborted by caller signal after ${executedTickets} of ${totalTickets} tickets`
+        : `batch stopped after ${executedTickets} of ${totalTickets} tickets`);
   const finishedAt = new Date().toISOString();
   const batchReport: V6BatchExecutionReport = {
     contract: V6_PIPELINE_CONTRACT,
@@ -1534,33 +1758,41 @@ export async function executeV6Batch(params: ExecuteV6BatchParams): Promise<V6Ba
     ...(errorDetail ? { errorDetail: errorDetail.slice(0, 2_000) } : {}),
   };
 
-  params.deps?.onEvent?.({
-    type: 'v6.batch_complete',
-    planId: plan.id,
-    blueprintId: blueprint.id,
-    totalTickets,
-    executedTickets,
-    acceptedTickets,
-    rolledBackTickets,
-    passed,
-    verificationRan: passed,
-    ...(errorCode ? { errorCode } : {}),
-    at: finishedAt,
-  });
-  params.deps?.audit?.({
-    action: 'v6.batch_complete',
-    target: plan.id,
-    outcome: {
-      passed,
+  try {
+    params.deps?.onEvent?.({
+      type: 'v6.batch_complete',
+      planId: plan.id,
+      blueprintId: blueprint.id,
       totalTickets,
       executedTickets,
       acceptedTickets,
       rolledBackTickets,
+      passed,
       verificationRan: passed,
-      filesWritten: filesWritten.length,
-      errorCode: errorCode ?? null,
-    },
-    ...(errorDetail ? { detail: errorDetail.slice(0, 800) } : {}),
-  });
+      ...(errorCode ? { errorCode } : {}),
+      at: finishedAt,
+    });
+  } catch {
+    // Batch telemetry observers cannot alter the authoritative batch report.
+  }
+  try {
+    params.deps?.audit?.({
+      action: 'v6.batch_complete',
+      target: plan.id,
+      outcome: {
+        passed,
+        totalTickets,
+        executedTickets,
+        acceptedTickets,
+        rolledBackTickets,
+        verificationRan: passed,
+        filesWritten: filesWritten.length,
+        errorCode: errorCode ?? null,
+      },
+      ...(errorDetail ? { detail: errorDetail.slice(0, 800) } : {}),
+    });
+  } catch {
+    // Batch audit sink failures are isolated from the return value.
+  }
   return batchReport;
 }

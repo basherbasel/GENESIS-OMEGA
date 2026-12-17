@@ -1109,3 +1109,77 @@ test('dispatcher preconditions reject invalid modes, workspaces, targets and adv
     removeDir(root);
   }
 });
+
+test('dispatcher isolates throwing event, audit and phase observers in advisory and implement modes', async () => {
+  const root = tempDir('omega-fleet-observer-');
+  try {
+    const workspace = path.join(root, 'ws');
+    fs.mkdirSync(path.join(workspace, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(workspace, 'src', 'calc.ts'), 'export const x = 1;\n');
+    const advisoryPlan = routeFleetMission({
+      mission: 'Review TypeScript module for API correctness',
+      agentId: 'software-architect',
+      fileHints: ['src/notes.ts'],
+    });
+    const implementPlan = routeFleetMission({
+      mission: 'Add multiply helper in TypeScript',
+      agentId: 'frontend-engineer',
+      fileHints: ['src/calc.ts'],
+    });
+    const counters = { events: 0, audits: 0, phases: 0 };
+    const throwingDeps = {
+      synthesize: async (input: FleetSynthesisInput) => {
+        if (input.mode === 'implement') {
+          return {
+            text: implementJson([
+              { path: 'src/calc.ts', content: 'export const x = 1;\nexport const multiply = (a: number, b: number) => a * b;\n' },
+            ]),
+          };
+        }
+        return { text: advisoryJson({ findings: [] }) };
+      },
+      onEvent: () => {
+        counters.events += 1;
+        throw new Error('event observer failure');
+      },
+      audit: () => {
+        counters.audits += 1;
+        throw new Error('audit observer failure');
+      },
+      onPhase: () => {
+        counters.phases += 1;
+        throw new Error('phase observer failure');
+      },
+    };
+
+    const advisory = await dispatchFleetMission({
+      plan: advisoryPlan,
+      mode: 'advisory',
+      workspaceDir: workspace,
+      maxStages: 1,
+      deps: throwingDeps,
+    });
+    assert.equal(advisory.passed, true);
+    assert.equal(advisory.stages.length, 1);
+    assert.equal(advisory.stages[0].status, 'completed');
+
+    const implemented = await dispatchFleetMission({
+      plan: implementPlan,
+      mode: 'implement',
+      workspaceDir: workspace,
+      targetFiles: ['src/calc.ts'],
+      allowedRoots: [root],
+      maxStages: 1,
+      deps: throwingDeps,
+    });
+    assert.equal(implemented.passed, true);
+    assert.deepEqual(implemented.filesWritten, ['src/calc.ts']);
+    assert.equal(implemented.verificationRan, false);
+    assert.ok(fs.readFileSync(path.join(workspace, 'src', 'calc.ts'), 'utf8').includes('export const multiply'));
+    assert.ok(counters.events >= 4);
+    assert.ok(counters.audits >= 4);
+    assert.ok(counters.phases >= 4);
+  } finally {
+    removeDir(root);
+  }
+});

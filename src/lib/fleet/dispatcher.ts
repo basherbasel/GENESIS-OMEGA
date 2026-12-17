@@ -696,6 +696,20 @@ export async function dispatchFleetMission(params: DispatchFleetMissionParams): 
       // Phase observers are telemetry only; a broken listener never breaks dispatch.
     }
   };
+  const emitEvent = (event: FleetEvent): void => {
+    try {
+      params.deps?.onEvent?.(event);
+    } catch {
+      // Event observers are telemetry only; never alter dispatch or writes.
+    }
+  };
+  const recordAudit = (entry: { action: string; target: string; outcome: unknown; detail?: string }): void => {
+    try {
+      params.deps?.audit?.(entry);
+    } catch {
+      // Audit sink failures are isolated from the authoritative dispatch report.
+    }
+  };
 
   const emitFinal = (passed: boolean): FleetDispatchReport => {
     const finishedAt = new Date().toISOString();
@@ -713,7 +727,7 @@ export async function dispatchFleetMission(params: DispatchFleetMissionParams): 
       ...(failureCode ? { errorCode: failureCode } : {}),
       ...(failureDetail ? { errorDetail: failureDetail.slice(0, 800) } : {}),
     };
-    params.deps?.onEvent?.({
+    emitEvent({
       type: 'fleet.complete',
       planId: plan.id,
       mode,
@@ -721,7 +735,7 @@ export async function dispatchFleetMission(params: DispatchFleetMissionParams): 
       at: finishedAt,
       ...(report.errorCode ? { errorCode: report.errorCode } : {}),
     });
-    params.deps?.audit?.({
+    recordAudit({
       action: 'fleet.dispatch_complete',
       target: plan.id,
       outcome: {
@@ -775,7 +789,7 @@ export async function dispatchFleetMission(params: DispatchFleetMissionParams): 
       stageResult.durationMs = Math.round((performance.now() - stageStart) * 100) / 100;
       failureCode = code;
       failureDetail = detail;
-      params.deps?.onEvent?.({
+      emitEvent({
         type: 'fleet.stage',
         planId: plan.id,
         mode,
@@ -786,7 +800,7 @@ export async function dispatchFleetMission(params: DispatchFleetMissionParams): 
         at: new Date().toISOString(),
         errorCode: code,
       });
-      params.deps?.audit?.({
+      recordAudit({
         action: 'fleet.stage',
         target: `${plan.id}/${stage.index}:${stage.agentId}`,
         outcome: {
@@ -1010,7 +1024,7 @@ export async function dispatchFleetMission(params: DispatchFleetMissionParams): 
     }
 
     stageResult.durationMs = Math.round((performance.now() - stageStart) * 100) / 100;
-    params.deps?.onEvent?.({
+    emitEvent({
       type: 'fleet.stage',
       planId: plan.id,
       mode,
@@ -1020,7 +1034,7 @@ export async function dispatchFleetMission(params: DispatchFleetMissionParams): 
       status: 'completed',
       at: new Date().toISOString(),
     });
-    params.deps?.audit?.({
+    recordAudit({
       action: 'fleet.stage',
       target: `${plan.id}/${stage.index}:${stage.agentId}`,
       outcome: {

@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import express from 'express';
+import express, { type Response } from 'express';
 import {
   buildSessionCookie,
   createLoginThrottle,
@@ -2287,11 +2287,28 @@ code{background:#020617;padding:2px 6px;border-radius:4px;color:#38bdf8}</style>
     },
   });
 
+  const openV6AbortScope = (res: Response): { signal: AbortSignal; dispose: () => void } => {
+    const controller = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) controller.abort(new Error('CLIENT_DISCONNECTED'));
+    };
+    res.on('close', onClose);
+    return {
+      signal: controller.signal,
+      dispose: () => res.off('close', onClose),
+    };
+  };
+  const sendV6Json = (res: Response, status: number, payload: unknown): void => {
+    if (res.writableEnded || res.destroyed) return;
+    res.status(status).json(payload);
+  };
+
   app.post('/api/v6/execute-ticket', async (req, res) => {
+    const abortScope = openV6AbortScope(res);
     try {
       const body = req.body;
       if (!body || typeof body !== 'object' || Array.isArray(body)) {
-        res.status(400).json({ code: 'INVALID_PAYLOAD', error: 'مطلوب كائن JSON صالح لتنفيذ التذكرة.' });
+        sendV6Json(res, 400, { code: 'INVALID_PAYLOAD', error: 'مطلوب كائن JSON صالح لتنفيذ التذكرة.' });
         return;
       }
       const report = await executeV6Ticket({
@@ -2303,28 +2320,32 @@ code{background:#020617;padding:2px 6px;border-radius:4px;color:#38bdf8}</style>
         plan: body.plan,
         ticket: body.ticket,
         allowedRoots: defaultCommercialWorkspaceRoots(),
+        signal: abortScope.signal,
         dispatchTimeoutMs: body.dispatchTimeoutMs !== undefined ? Number(body.dispatchTimeoutMs) : undefined,
         verificationTimeoutMs: body.verificationTimeoutMs !== undefined ? Number(body.verificationTimeoutMs) : undefined,
         deps: buildV6Deps(),
       });
-      res.json({ report });
+      sendV6Json(res, 200, { report });
     } catch (err) {
       const known =
         err instanceof V6PipelineError ||
         err instanceof BlueprintSecurityError ||
         err instanceof FleetDispatchError;
-      res.status(known ? 400 : 500).json({
+      sendV6Json(res, known ? 400 : 500, {
         code: known ? (err as V6PipelineError | BlueprintSecurityError | FleetDispatchError).code : 'V6_EXECUTE_TICKET_FAILED',
         error: err instanceof Error ? err.message : 'تعذر تنفيذ التذكرة عبر خط إنتاج v6.',
       });
+    } finally {
+      abortScope.dispose();
     }
   });
 
   app.post('/api/v6/execute-batch', async (req, res) => {
+    const abortScope = openV6AbortScope(res);
     try {
       const body = req.body;
       if (!body || typeof body !== 'object' || Array.isArray(body)) {
-        res.status(400).json({ code: 'INVALID_PAYLOAD', error: 'مطلوب كائن JSON صالح لتنفيذ الدفعة.' });
+        sendV6Json(res, 400, { code: 'INVALID_PAYLOAD', error: 'مطلوب كائن JSON صالح لتنفيذ الدفعة.' });
         return;
       }
       const report = await executeV6Batch({
@@ -2334,20 +2355,23 @@ code{background:#020617;padding:2px 6px;border-radius:4px;color:#38bdf8}</style>
         workspaceDir: body.workspaceDir !== undefined ? String(body.workspaceDir) : undefined,
         plan: body.plan,
         allowedRoots: defaultCommercialWorkspaceRoots(),
+        signal: abortScope.signal,
         dispatchTimeoutMs: body.dispatchTimeoutMs !== undefined ? Number(body.dispatchTimeoutMs) : undefined,
         verificationTimeoutMs: body.verificationTimeoutMs !== undefined ? Number(body.verificationTimeoutMs) : undefined,
         deps: buildV6Deps(),
       });
-      res.json({ report });
+      sendV6Json(res, 200, { report });
     } catch (err) {
       const known =
         err instanceof V6PipelineError ||
         err instanceof BlueprintSecurityError ||
         err instanceof FleetDispatchError;
-      res.status(known ? 400 : 500).json({
+      sendV6Json(res, known ? 400 : 500, {
         code: known ? (err as V6PipelineError | BlueprintSecurityError | FleetDispatchError).code : 'V6_EXECUTE_BATCH_FAILED',
         error: err instanceof Error ? err.message : 'تعذر تنفيذ الدفعة عبر خط إنتاج v6.',
       });
+    } finally {
+      abortScope.dispose();
     }
   });
 

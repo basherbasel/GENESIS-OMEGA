@@ -86,7 +86,7 @@ export interface WorkspaceSweepResult {
   errors: string[];
 }
 
-const SWEEP_PREFIXES = ['heal_', 'work_order_', 'omega-repo-', 'omega-stt-', 'omega-heal-'];
+const SWEEP_PREFIXES = ['heal_', 'work_order_', 'omega-repo-', 'omega-stt-', 'omega-heal-', 'omega-v6-sandbox-'];
 
 /** Removes only old, clearly-owned temporary workspaces; active jobs are kept. */
 export function sweepStaleWorkspaces(
