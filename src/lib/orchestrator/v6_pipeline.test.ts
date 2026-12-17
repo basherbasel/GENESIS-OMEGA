@@ -1,4 +1,4 @@
-import test from 'node:test';
+﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -377,6 +377,254 @@ test('executeV6Ticket runs real Python py_compile + unittest verification and co
     assert.equal(report.commit.committed, true);
     assert.equal(report.rollback.discardedSandbox, true);
     assert.ok(fs.readFileSync(path.join(workspace, 'invoices.py'), 'utf8').includes('def currency_label'));
+  } finally {
+    removeDir(root);
+  }
+});
+
+test('executeV6Ticket heals a deterministic Python syntax failure, re-verifies and commits the repaired target', async () => {
+  const root = createTempRoot('omega-v6-heal-');
+  const workspace = path.join(root, 'pos');
+  try {
+    materializeBlueprint({
+      blueprintId: 'desktop-pos-repair-suite',
+      targetDir: workspace,
+      allowedRoots: [root],
+      projectName: 'ShopPOS',
+      clientName: 'Acme',
+    });
+    const originalInvoices = fs.readFileSync(path.join(workspace, 'invoices.py'), 'utf8');
+    const brokenInvoices = `${originalInvoices.trimEnd()}\n\ndef currency_label(amount, currency='EGP')\n    return str(amount) + ' ' + str(currency)\n`;
+    const audits: Array<{ action: string; outcome: unknown }> = [];
+    const events: V6PipelineEvent[] = [];
+
+    const report = await executeV6Ticket({
+      blueprintId: 'desktop-pos-repair-suite',
+      brief: 'Add currency label helper to invoices module',
+      targetLang: 'en',
+      workspaceDir: workspace,
+      ticketId: 'T2.1',
+      allowedRoots: [root],
+      deps: {
+        synthesize: async () => ({
+          text: JSON.stringify({
+            architectureSummary: 'Added currency_label helper with a syntax defect repaired by deterministic healing.',
+            files: [{ path: 'invoices.py', content: brokenInvoices }],
+            unresolved: [],
+          }),
+        }),
+        onEvent: (event) => events.push(event),
+        audit: (entry) => audits.push({ action: entry.action, outcome: entry.outcome }),
+      },
+    });
+
+    assert.equal(report.passed, true);
+    assert.equal(report.accepted, true);
+    assert.equal(report.rolledBack, false);
+    assert.equal(report.verificationRan, true);
+    assert.equal(report.errorCode, undefined);
+    assert.deepEqual(report.filesWritten, ['invoices.py']);
+    assert.equal(report.verification.passed, true);
+    assert.deepEqual(report.verification.steps.map((step) => step.id), ['python_syntax', 'python_tests']);
+    assert.ok(report.verification.steps.every((step) => step.passed));
+    assert.equal(report.commit.committed, true);
+    assert.equal(report.rollback.discardedSandbox, true);
+
+    const verificationAudits = audits.filter((entry) => entry.action === 'v6.verification');
+    assert.equal(verificationAudits.length, 2);
+    assert.equal((verificationAudits[0].outcome as { passed?: boolean }).passed, false);
+    assert.equal((verificationAudits[0].outcome as { errorCode?: string }).errorCode, 'SYNTAX_CHECK_FAILED');
+    assert.equal((verificationAudits[1].outcome as { passed?: boolean }).passed, true);
+
+    const healingAudits = audits.filter((entry) => entry.action === 'v6.healing');
+    assert.equal(healingAudits.length, 1);
+    const healing = healingAudits[0].outcome as {
+      status: string;
+      originalErrorCode: string;
+      healStatus: string;
+      attempts: number;
+      changedFiles: string[];
+      digestChars: number;
+      reVerificationRan: boolean;
+      reVerificationPassed: boolean;
+      attemptEvidence: Array<{
+        accepted: boolean;
+        patchId: string;
+        changedFiles: string[];
+        issues: Array<{ kind: string }>;
+      }>;
+    };
+    assert.equal(healing.status, 'accepted');
+    assert.equal(healing.originalErrorCode, 'SYNTAX_CHECK_FAILED');
+    assert.equal(healing.healStatus, 'improved');
+    assert.equal(healing.attempts, 1);
+    assert.equal(healing.attemptEvidence.length, 1);
+    assert.equal(healing.attemptEvidence[0].accepted, true);
+    assert.ok(healing.attemptEvidence[0].patchId.startsWith('py-syntax:invoices.py:'));
+    assert.deepEqual(healing.attemptEvidence[0].issues.map((issue) => issue.kind), ['python_syntax']);
+    assert.deepEqual(healing.changedFiles, ['invoices.py']);
+    assert.equal(healing.reVerificationRan, true);
+    assert.equal(healing.reVerificationPassed, true);
+    assert.ok(healing.digestChars > 0 && healing.digestChars <= 8_000);
+
+    const phases = events
+      .filter((event) => event.type === 'v6.ticket_progress' && event.phase === 'deterministic_verification')
+      .map((event) => ('status' in event ? event.status : undefined));
+    assert.deepEqual(phases, ['running', 'completed']);
+    assert.ok(events.some((event) => event.type === 'v6.ticket_complete' && event.passed && event.verificationRan));
+
+    const diskInvoices = fs.readFileSync(path.join(workspace, 'invoices.py'), 'utf8');
+    assert.ok(diskInvoices.includes("def currency_label(amount, currency='EGP'):"));
+  } finally {
+    removeDir(root);
+  }
+});
+
+test('executeV6Ticket rejects healing outside ticket targets, keeps original error and audits bounded attempt evidence', async () => {
+  const root = createTempRoot('omega-v6-heal-scope-');
+  const workspace = path.join(root, 'pos');
+  try {
+    materializeBlueprint({
+      blueprintId: 'desktop-pos-repair-suite',
+      targetDir: workspace,
+      allowedRoots: [root],
+      projectName: 'ShopPOS',
+      clientName: 'Acme',
+    });
+    const originalInvoices = fs.readFileSync(path.join(workspace, 'invoices.py'), 'utf8');
+    const missingModuleInvoices = `omega_missing_helper = __import__('omega_missing_helper')\n${originalInvoices}`;
+    const audits: Array<{ action: string; outcome: unknown }> = [];
+
+    const report = await executeV6Ticket({
+      blueprintId: 'desktop-pos-repair-suite',
+      brief: 'Attempt dynamic import requiring a new module outside ticket targets',
+      targetLang: 'en',
+      workspaceDir: workspace,
+      ticketId: 'T2.1',
+      allowedRoots: [root],
+      deps: {
+        synthesize: async () => ({
+          text: JSON.stringify({
+            architectureSummary: 'Added a dynamic module import inside invoices.py.',
+            files: [{ path: 'invoices.py', content: missingModuleInvoices }],
+            unresolved: [],
+          }),
+        }),
+        audit: (entry) => audits.push({ action: entry.action, outcome: entry.outcome }),
+      },
+    });
+
+    assert.equal(report.passed, false);
+    assert.equal(report.accepted, false);
+    assert.equal(report.rolledBack, true);
+    assert.equal(report.verificationRan, false);
+    assert.equal(report.errorCode, 'TEST_FAILED');
+    assert.equal(report.verification.passed, false);
+    assert.equal(report.commit.attempted, false);
+    assert.equal(report.rollback.realWorkspaceUnchanged, true);
+    assert.equal(report.rollback.discardedSandbox, true);
+    assert.deepEqual(report.filesWritten, []);
+    assert.equal(fs.readFileSync(path.join(workspace, 'invoices.py'), 'utf8'), originalInvoices);
+    assert.equal(fs.existsSync(path.join(workspace, 'omega_missing_helper.py')), false);
+
+    const healingAudits = audits.filter((entry) => entry.action === 'v6.healing');
+    assert.equal(healingAudits.length, 1);
+    const healing = healingAudits[0].outcome as {
+      status: string;
+      originalErrorCode: string;
+      failureReason: string;
+      attempts: number;
+      changedFiles: string[];
+      reVerificationRan: boolean;
+      attemptEvidence: Array<{
+        accepted: boolean;
+        patchId: string;
+        changedFiles: string[];
+        issues: Array<{ kind: string }>;
+      }>;
+    };
+    assert.equal(healing.status, 'rejected');
+    assert.equal(healing.originalErrorCode, 'TEST_FAILED');
+    assert.equal(healing.attempts, 1);
+    assert.equal(healing.reVerificationRan, false);
+    assert.match(healing.failureReason, /outside ticket targets/);
+    assert.equal(healing.attemptEvidence.length, 1);
+    assert.equal(healing.attemptEvidence[0].accepted, true);
+    assert.equal(healing.attemptEvidence[0].patchId, 'py-missing-module:omega_missing_helper');
+    assert.deepEqual(healing.attemptEvidence[0].changedFiles, ['omega_missing_helper.py']);
+    assert.deepEqual(healing.attemptEvidence[0].issues.map((issue) => issue.kind), ['python_missing_module']);
+    assert.ok(healing.changedFiles.includes('omega_missing_helper.py'));
+  } finally {
+    removeDir(root);
+  }
+});
+
+test('executeV6Ticket maps abort during closed-loop healing to ABORTED with original verification details', async () => {
+  const root = createTempRoot('omega-v6-heal-abort-');
+  const workspace = path.join(root, 'pos');
+  try {
+    materializeBlueprint({
+      blueprintId: 'desktop-pos-repair-suite',
+      targetDir: workspace,
+      allowedRoots: [root],
+      projectName: 'ShopPOS',
+      clientName: 'Acme',
+    });
+    const originalInvoices = fs.readFileSync(path.join(workspace, 'invoices.py'), 'utf8');
+    const brokenInvoices = `${originalInvoices.trimEnd()}\n\ndef currency_label(amount, currency='EGP')\n    return str(amount) + ' ' + str(currency)\n`;
+    const controller = new AbortController();
+    const audits: Array<{ action: string; outcome: unknown }> = [];
+
+    const report = await executeV6Ticket({
+      blueprintId: 'desktop-pos-repair-suite',
+      brief: 'Abort once verification fails and healing would begin',
+      targetLang: 'en',
+      workspaceDir: workspace,
+      ticketId: 'T2.1',
+      allowedRoots: [root],
+      signal: controller.signal,
+      deps: {
+        synthesize: async () => ({
+          text: JSON.stringify({
+            architectureSummary: 'Added currency_label helper with a syntax defect.',
+            files: [{ path: 'invoices.py', content: brokenInvoices }],
+            unresolved: [],
+          }),
+        }),
+        audit: (entry) => {
+          audits.push({ action: entry.action, outcome: entry.outcome });
+          const outcome = entry.outcome as { passed?: boolean } | undefined;
+          if (entry.action === 'v6.verification' && outcome?.passed === false) {
+            controller.abort(new Error('caller cancelled during healing'));
+          }
+        },
+      },
+    });
+
+    assert.equal(report.passed, false);
+    assert.equal(report.accepted, false);
+    assert.equal(report.rolledBack, true);
+    assert.equal(report.verificationRan, false);
+    assert.equal(report.errorCode, 'ABORTED');
+    assert.equal(report.verification.passed, false);
+    assert.equal(report.verification.errorCode, 'SYNTAX_CHECK_FAILED');
+    assert.equal(report.commit.attempted, false);
+    assert.equal(report.rollback.realWorkspaceUnchanged, true);
+    assert.equal(report.rollback.discardedSandbox, true);
+    assert.equal(fs.readFileSync(path.join(workspace, 'invoices.py'), 'utf8'), originalInvoices);
+
+    const healingAudits = audits.filter((entry) => entry.action === 'v6.healing');
+    assert.equal(healingAudits.length, 1);
+    const healing = healingAudits[0].outcome as {
+      status: string;
+      originalErrorCode: string;
+      reVerificationRan: boolean;
+      changedFiles: string[];
+    };
+    assert.equal(healing.status, 'aborted');
+    assert.equal(healing.originalErrorCode, 'SYNTAX_CHECK_FAILED');
+    assert.equal(healing.reVerificationRan, false);
+    assert.deepEqual(healing.changedFiles, []);
   } finally {
     removeDir(root);
   }
@@ -865,3 +1113,4 @@ test('executeV6Batch rejects invalid plan DAG/phases and pipeline rejects symlin
     removeDir(root);
   }
 });
+
