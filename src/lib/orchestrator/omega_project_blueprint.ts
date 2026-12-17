@@ -163,6 +163,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => ['vhdl', 'vhd'].includes(l.toLowerCase()))) {
     plannedOutputs.push('vhdl_app/Makefile', 'vhdl_app/main.vhd');
   }
+  if (langs.some((l) => ['bash', 'sh', 'shell'].includes(l.toLowerCase()))) {
+    plannedOutputs.push('bash_app/Makefile', 'bash_app/main.sh');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -183,6 +186,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 

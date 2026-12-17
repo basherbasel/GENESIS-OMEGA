@@ -1491,6 +1491,33 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('bash') || langs.has('sh') || langs.has('shell')) {
+    artifacts.push({
+      path: 'bash_app/Makefile',
+      language: 'Makefile',
+      code: [
+        'all: run',
+        '',
+        'run: main.sh',
+        '\tchmod +x main.sh',
+        '\t./main.sh',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'bash_app/main.sh',
+      language: 'Bash',
+      code: [
+        '#!/usr/bin/env bash',
+        'set -euo pipefail',
+        '',
+        `SERVICE="${safeName}"`,
+        'printf \'{"service":"%s","lang":"bash","mode":"offline"}\n\' "$SERVICE"',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -1557,6 +1584,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 
