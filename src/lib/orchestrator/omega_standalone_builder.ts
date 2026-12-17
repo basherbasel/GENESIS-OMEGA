@@ -570,6 +570,35 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('php')) {
+    const pkgName = safeName.replace(/[^a-z0-9-]/gi, '-').toLowerCase();
+    artifacts.push({
+      path: 'php_app/composer.json',
+      language: 'PHP',
+      code: [
+        '{',
+        `  "name": "omega/${pkgName}",`,
+        '  "description": "Offline local PHP runtime stub",',
+        '  "require": {',
+        '    "php": ">=8.1"',
+        '  }',
+        '}',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'php_app/index.php',
+      language: 'PHP',
+      code: [
+        '<?php',
+        'declare(strict_types=1);',
+        `$service = "${safeName}";`,
+        'echo json_encode(["service" => $service, "lang" => "php", "mode" => "offline"]) . PHP_EOL;',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -636,6 +665,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 

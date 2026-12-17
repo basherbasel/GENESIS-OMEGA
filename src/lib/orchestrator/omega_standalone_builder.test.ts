@@ -339,3 +339,25 @@ test('buildStandaloneTarget generates Ruby Gemfile and main.rb offline', () => {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates PHP composer.json and index.php offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-php-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'php-worker',
+        kind: 'program',
+        idea: 'Offline PHP service stub',
+        languages: ['PHP'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'php_app', 'composer.json')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'php_app', 'index.php')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
