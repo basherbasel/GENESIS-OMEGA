@@ -1042,3 +1042,25 @@ test('buildStandaloneTarget generates Nix flake.nix and default.nix offline', ()
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Erlang rebar.config and src/omega_app.erl offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-erlang-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'erlang-worker',
+        kind: 'program',
+        idea: 'Offline Erlang distributed fault-tolerant BEAM stub',
+        languages: ['Erlang'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'erlang_app', 'rebar.config')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'erlang_app', 'src', 'omega_app.erl')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
