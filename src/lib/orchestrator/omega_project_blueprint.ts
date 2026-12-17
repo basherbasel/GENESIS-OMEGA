@@ -166,6 +166,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => ['bash', 'sh', 'shell'].includes(l.toLowerCase()))) {
     plannedOutputs.push('bash_app/Makefile', 'bash_app/main.sh');
   }
+  if (langs.some((l) => ['powershell', 'ps1', 'pwsh'].includes(l.toLowerCase()))) {
+    plannedOutputs.push('powershell_app/OmegaApp.psd1', 'powershell_app/main.ps1');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -186,6 +189,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 

@@ -998,3 +998,25 @@ test('buildStandaloneTarget generates VHDL Makefile and main.vhd offline', () =>
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates PowerShell psd1 manifest and main.ps1 offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-pwsh-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'pwsh-worker',
+        kind: 'program',
+        idea: 'Offline PowerShell Windows automation stub',
+        languages: ['PowerShell'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'powershell_app', 'OmegaApp.psd1')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'powershell_app', 'main.ps1')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

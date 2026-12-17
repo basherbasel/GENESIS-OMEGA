@@ -1518,6 +1518,33 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('powershell') || langs.has('ps1') || langs.has('pwsh')) {
+    artifacts.push({
+      path: 'powershell_app/OmegaApp.psd1',
+      language: 'PowerShell',
+      code: [
+        '@{',
+        "    RootModule = 'main.ps1'",
+        "    ModuleVersion = '0.1.0'",
+        "    GUID = '00000000-0000-0000-0000-000000000050'",
+        "    Author = 'GENESIS-OMEGA'",
+        `    Description = 'Offline local PowerShell runtime stub for ${safeName}'`,
+        '}',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'powershell_app/main.ps1',
+      language: 'PowerShell',
+      code: [
+        '$ErrorActionPreference = "Stop"',
+        `$service = "${safeName}"`,
+        'Write-Output ("{\\"service\\":\\"$service\\",\\"lang\\":\\"powershell\\",\\"mode\\":\\"offline\\"}")',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -1584,6 +1611,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 
