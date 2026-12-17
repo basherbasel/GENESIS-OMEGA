@@ -151,6 +151,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => ['objective-c', 'objc', 'objectivec'].includes(l.toLowerCase()))) {
     plannedOutputs.push('objc_app/Makefile', 'objc_app/main.m');
   }
+  if (langs.some((l) => ['sql', 'sqlite', 'postgres', 'postgresql'].includes(l.toLowerCase()))) {
+    plannedOutputs.push('sql_app/schema.sql', 'sql_app/seed.sql');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -171,6 +174,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 

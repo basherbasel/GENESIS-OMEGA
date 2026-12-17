@@ -910,3 +910,25 @@ test('buildStandaloneTarget generates Objective-C Makefile and main.m offline', 
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates SQL schema.sql and seed.sql offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-sql-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'sql-worker',
+        kind: 'program',
+        idea: 'Offline SQL database schema and seed stub',
+        languages: ['SQL'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'sql_app', 'schema.sql')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'sql_app', 'seed.sql')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

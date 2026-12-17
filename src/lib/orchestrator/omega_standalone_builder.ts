@@ -1373,6 +1373,35 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('sql') || langs.has('sqlite') || langs.has('postgres') || langs.has('postgresql')) {
+    artifacts.push({
+      path: 'sql_app/schema.sql',
+      language: 'SQL',
+      code: [
+        `-- Offline local SQL schema stub for ${safeName}`,
+        'CREATE TABLE IF NOT EXISTS omega_services (',
+        '    id INTEGER PRIMARY KEY,',
+        '    service_name TEXT NOT NULL UNIQUE,',
+        '    lang TEXT NOT NULL,',
+        '    mode TEXT NOT NULL,',
+        '    created_at TEXT DEFAULT CURRENT_TIMESTAMP',
+        ');',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'sql_app/seed.sql',
+      language: 'SQL',
+      code: [
+        'INSERT OR IGNORE INTO omega_services (service_name, lang, mode)',
+        `VALUES ('${safeName}', 'sql', 'offline');`,
+        '',
+        'SELECT service_name, lang, mode FROM omega_services;',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -1439,6 +1468,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 
