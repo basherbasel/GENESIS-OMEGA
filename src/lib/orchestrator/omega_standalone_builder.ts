@@ -1259,6 +1259,37 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('vyper') || langs.has('vy')) {
+    artifacts.push({
+      path: 'vyper_app/vyper_config.json',
+      language: 'JSON',
+      code: [
+        '{',
+        '  "version": "0.3.10",',
+        '  "contracts": ["contracts/OmegaApp.vy"]',
+        '}',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'vyper_app/contracts/OmegaApp.vy',
+      language: 'Vyper',
+      code: [
+        '# @version ^0.3.10',
+        '',
+        `SERVICE: public(constant(String[64])) = "${safeName}"`,
+        'LANG: public(constant(String[16])) = "vyper"',
+        'MODE: public(constant(String[16])) = "offline"',
+        '',
+        '@external',
+        '@pure',
+        'def status() -> String[128]:',
+        `    return "{\\"service\\":\\"${safeName}\\",\\"lang\\":\\"vyper\\",\\"mode\\":\\"offline\\"}"`,
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -1325,6 +1356,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 

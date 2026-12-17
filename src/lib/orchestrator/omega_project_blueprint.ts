@@ -139,6 +139,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => ['haskell', 'hs'].includes(l.toLowerCase()))) {
     plannedOutputs.push('haskell_app/omega-app.cabal', 'haskell_app/app/Main.hs');
   }
+  if (langs.some((l) => ['vyper', 'vy'].includes(l.toLowerCase()))) {
+    plannedOutputs.push('vyper_app/vyper_config.json', 'vyper_app/contracts/OmegaApp.vy');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -159,6 +162,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 
