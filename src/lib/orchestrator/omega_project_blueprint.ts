@@ -67,6 +67,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => l.toLowerCase() === 'php')) {
     plannedOutputs.push('php_app/composer.json', 'php_app/index.php');
   }
+  if (langs.some((l) => ['bash', 'sh', 'shell'].includes(l.toLowerCase()))) {
+    plannedOutputs.push('bash_app/run.sh');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -87,6 +90,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 

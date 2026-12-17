@@ -361,3 +361,24 @@ test('buildStandaloneTarget generates PHP composer.json and index.php offline', 
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Bash run.sh offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-bash-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'bash-worker',
+        kind: 'program',
+        idea: 'Offline Bash automation stub',
+        languages: ['Bash'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'bash_app', 'run.sh')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
