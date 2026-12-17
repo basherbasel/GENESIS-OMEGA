@@ -1290,6 +1290,32 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('prolog') || langs.has('plg')) {
+    const pkgName = safeName.replace(/[^a-z0-9_]/gi, '_').toLowerCase();
+    artifacts.push({
+      path: 'prolog_app/pack.pl',
+      language: 'Prolog',
+      code: [
+        `name('${pkgName || 'omega_app'}').`,
+        "title('Offline local Prolog runtime stub').",
+        "version('0.1.0').",
+        "author('GENESIS-OMEGA').",
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'prolog_app/main.pl',
+      language: 'Prolog',
+      code: [
+        ':- initialization(main, main).',
+        '',
+        'main :-',
+        `    format('{"service":"${safeName}","lang":"prolog","mode":"offline"}~n').`,
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -1356,6 +1382,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 
