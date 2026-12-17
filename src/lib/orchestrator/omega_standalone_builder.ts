@@ -511,6 +511,18 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('lua')) {
+    artifacts.push({
+      path: 'lua_app/main.lua',
+      language: 'Lua',
+      code: [
+        `local service = "${safeName}"`,
+        'print(string.format(\'{"service":"%s","lang":"lua","mode":"offline"}\', service))',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -577,6 +589,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 

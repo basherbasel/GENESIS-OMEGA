@@ -274,3 +274,24 @@ test('buildStandaloneTarget generates Haskell cabal file and Main.hs offline', (
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Lua main.lua offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-lua-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'lua-worker',
+        kind: 'program',
+        idea: 'Offline Lua service stub',
+        languages: ['Lua'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'lua_app', 'main.lua')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
