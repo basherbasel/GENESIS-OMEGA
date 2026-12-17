@@ -1,4 +1,5 @@
-import { MemoryBudgetGuard } from '../runtime/memory_guard.js';
+import { MemoryBudgetError, MemoryBudgetGuard, type ContextSlice } from '../runtime/memory_guard.js';
+import { checkCoreLaws, type CoreLawViolation, type ExecutionEvidence } from './core_laws.js';
 
 export type LanguagePair = [string, string];
 
@@ -31,12 +32,16 @@ export interface CompanyBlueprintInput {
   materialsAndLibs: string[];
   algorithmsAndEquations: string[];
   files: Array<{ path: string; content: string }>;
+  contextSlices?: readonly ContextSlice[];
+  execution?: ExecutionEvidence;
+  allowCloud?: boolean;
 }
 
 export interface CompanyPipelineOptions {
   guard?: MemoryBudgetGuard;
   maxHealAttempts?: number;
   maxDurationMs?: number;
+  requireExecution?: boolean;
   heal?: (
     findings: SecurityFinding[],
     files: Array<{ path: string; content: string }>
@@ -51,6 +56,7 @@ export interface CompanyRunResult {
   securityFindings: SecurityFinding[];
   healAttempts: number;
   memoryRssBytes: number;
+  coreLawViolations?: CoreLawViolation[];
 }
 
 export const DUAL_LANGUAGE_ENGINEERS: readonly EngineerProfile[] = [
@@ -162,7 +168,20 @@ export function executeCompanyPipeline(
   const startedAt = Date.now();
   const guard = options.guard ?? new MemoryBudgetGuard();
   const maxHealAttempts = Math.min(Math.max(options.maxHealAttempts ?? 2, 0), 2);
-  const snap = guard.assertWithinBudget('company_pipeline_start');
+  let snap;
+  try {
+    snap = guard.assertWithinBudget('company_pipeline_start');
+  } catch (err) {
+    return {
+      status: 'FAIL_CLOSED',
+      reason: err instanceof MemoryBudgetError ? err.code : 'MEMORY_BUDGET_EXCEEDED',
+      selectedEngineers: [],
+      expertReviews: [],
+      securityFindings: [],
+      healAttempts: 0,
+      memoryRssBytes: err instanceof MemoryBudgetError ? err.snapshot.rssBytes : 0,
+    };
+  }
 
   const withinDeadline = (): boolean => {
     if (typeof options.maxDurationMs === 'number' && options.maxDurationMs > 0) {
@@ -172,8 +191,20 @@ export function executeCompanyPipeline(
   };
 
   let totalBytes = 0;
-  for (const file of input.files) {
-    totalBytes += guard.assertPayloadSize(file.content, `file:${file.path}`);
+  try {
+    for (const file of input.files) {
+      totalBytes += guard.assertPayloadSize(file.content, `file:${file.path}`);
+    }
+  } catch (err) {
+    return {
+      status: 'FAIL_CLOSED',
+      reason: err instanceof MemoryBudgetError ? err.code : 'PAYLOAD_LIMIT_EXCEEDED',
+      selectedEngineers: [],
+      expertReviews: [],
+      securityFindings: [],
+      healAttempts: 0,
+      memoryRssBytes: err instanceof MemoryBudgetError ? err.snapshot.rssBytes : snap.rssBytes,
+    };
   }
   if (totalBytes > guard.maxPayloadBytes * 4) {
     return {
@@ -198,6 +229,32 @@ export function executeCompanyPipeline(
       securityFindings: [],
       healAttempts: 0,
       memoryRssBytes: guard.snapshot().rssBytes,
+    };
+  }
+
+  const coreLaws = checkCoreLaws(
+    {
+      idea: input.idea,
+      requirements: input.requirements,
+      materialsAndLibs: input.materialsAndLibs,
+      algorithmsAndEquations: input.algorithmsAndEquations,
+      artifacts: input.files,
+      contextSlices: input.contextSlices,
+      execution: input.execution,
+      allowCloud: input.allowCloud,
+    },
+    { guard, requireExecution: options.requireExecution === true }
+  );
+  if (!coreLaws.passed) {
+    return {
+      status: 'FAIL_CLOSED',
+      reason: 'CORE_LAWS_REJECTED',
+      selectedEngineers,
+      expertReviews,
+      securityFindings: [],
+      healAttempts: 0,
+      memoryRssBytes: coreLaws.snapshot.withinBudget ? coreLaws.snapshot.rssBytes : snap.rssBytes,
+      coreLawViolations: coreLaws.violations,
     };
   }
 
@@ -238,7 +295,22 @@ export function executeCompanyPipeline(
     lastSignature = signature;
     healAttempts += 1;
     workingFiles = options.heal(findings, workingFiles);
-    guard.assertWithinBudget(`heal_attempt_${healAttempts}`);
+    try {
+      guard.assertContextSlices(
+        workingFiles.map((file) => ({ label: `healed:${file.path}`, content: file.content })),
+        `heal_attempt_${healAttempts}`
+      );
+    } catch (err) {
+      return {
+        status: 'FAIL_CLOSED',
+        reason: err instanceof MemoryBudgetError ? err.code : 'MEMORY_BUDGET_EXCEEDED',
+        selectedEngineers,
+        expertReviews,
+        securityFindings: findings,
+        healAttempts,
+        memoryRssBytes: err instanceof MemoryBudgetError ? err.snapshot.rssBytes : snap.rssBytes,
+      };
+    }
     findings = runSecurityBreaker(workingFiles);
 
     if (!withinDeadline()) {
