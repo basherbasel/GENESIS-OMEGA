@@ -43,7 +43,7 @@
 - يستبعد `.env.example`؛ ملفات `.md` تُفحص بنماذج صارمة فلا يُبلَّغ إلا عن مفتاح واضح.
 - الأنماط تتطلب طولاً واقعياً لتجنب الإيجابيات الكاذبة مثل `task-fullstack-py` و`ghp_...`.
 - القيمة التوثيقية `AKIAIOSFODNN7EXAMPLE` مسموح بها صراحةً لأنها تظهر في قوالب المولّد.
-- آخر نتيجة: `SECRETS_OK findings=0 scanned=168` (`npm run check`).
+- آخر نتيجة: `SECRETS_OK findings=0 scanned=171` (`npm run check`).
 
 ## عزل العملية
 

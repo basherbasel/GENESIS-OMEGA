@@ -200,10 +200,12 @@ function spawnBounded(
     let timer: NodeJS.Timeout | undefined;
     let child: ReturnType<typeof spawn> | undefined;
 
+    let killTimer: NodeJS.Timeout | undefined;
     const finish = (outcome: Omit<SpawnOutcome, 'durationMs' | 'stdout' | 'stderr' | 'stdoutTruncated' | 'stderrTruncated' | 'timedOut' | 'aborted'>) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
       if (options.signal) options.signal.removeEventListener('abort', onAbort);
       resolve({
         ...outcome,
@@ -222,6 +224,12 @@ function spawnBounded(
         child?.kill('SIGKILL');
       } catch {
         // The process may already have exited.
+      }
+      if (!killTimer) {
+        killTimer = setTimeout(() => {
+          finish({ exitCode: null, signal: 'SIGKILL' });
+        }, 500);
+        killTimer.unref?.();
       }
     };
 

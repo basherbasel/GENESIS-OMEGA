@@ -431,22 +431,41 @@ function workspaceRoots(allowedRoots: string[] | undefined): string[] {
   return allowedRoots && allowedRoots.length > 0 ? [...allowedRoots] : defaultCommercialWorkspaceRoots();
 }
 
+function isCanonicalWithin(rootReal: string, candidateReal: string): boolean {
+  const rel = path.relative(rootReal, candidateReal);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
 /** Validates the real workspace before blueprint, plan, ticket or model work. */
 function resolveRealWorkspace(workspaceDir: unknown, allowedRoots: string[] | undefined): string {
   const raw = workspaceDir == null ? '' : String(workspaceDir).trim();
   if (!raw) throw new V6PipelineError('WORKSPACE_REQUIRED', 'workspaceDir is required for v6 execution');
-  const canonical = assertSafeCommercialTarget(raw, { allowedRoots: workspaceRoots(allowedRoots) });
+  const roots = workspaceRoots(allowedRoots);
+  const canonical = assertSafeCommercialTarget(raw, { allowedRoots: roots });
   if (!fs.existsSync(canonical) || !fs.statSync(canonical).isDirectory()) {
     throw new V6PipelineError('WORKSPACE_NOT_FOUND', `workspace directory does not exist: ${canonical}`);
   }
-  return canonical;
+  const realCanonical = fs.realpathSync(canonical);
+  const rootMatch = roots.some((root) => {
+    try {
+      const realRoot = fs.realpathSync(path.resolve(root));
+      return isCanonicalWithin(realRoot, realCanonical);
+    } catch {
+      return false;
+    }
+  });
+  if (!rootMatch) {
+    throw new BlueprintSecurityError('PATH_ESCAPE', 'workspace canonical realpath escapes all allowed roots');
+  }
+  return realCanonical;
 }
 
 function resolveExistingTarget(workspaceDir: string, relativePath: string): string {
   const safe = isSafeRelativePath(String(relativePath || '').trim());
   if (!safe) throw new V6PipelineError('MISSING_TARGET_FILE', `unsafe target path: ${String(relativePath).slice(0, 160)}`);
+  const realRoot = fs.realpathSync(workspaceDir);
   const segments = safe.split('/');
-  let current = workspaceDir;
+  let current = realRoot;
   for (const segment of segments) {
     current = path.join(current, segment);
     let stat: fs.Stats;
@@ -459,15 +478,15 @@ function resolveExistingTarget(workspaceDir: string, relativePath: string): stri
       throw new BlueprintSecurityError('PATH_ESCAPE', `symlink is forbidden in target path: ${safe}`);
     }
   }
-  const absolute = path.resolve(workspaceDir, ...segments);
-  const rel = path.relative(workspaceDir, absolute);
-  if (rel.startsWith('..') || path.isAbsolute(rel)) {
-    throw new BlueprintSecurityError('PATH_ESCAPE', `target path escapes workspace: ${safe}`);
+  const absolute = path.resolve(realRoot, ...segments);
+  const realTarget = fs.realpathSync(absolute);
+  if (!isCanonicalWithin(realRoot, realTarget)) {
+    throw new BlueprintSecurityError('PATH_ESCAPE', `target canonical path escapes workspace: ${safe}`);
   }
-  if (!fs.existsSync(absolute) || !fs.statSync(absolute).isFile()) {
+  if (!fs.existsSync(realTarget) || !fs.statSync(realTarget).isFile()) {
     throw new V6PipelineError('MISSING_TARGET_FILE', `target file does not exist: ${safe}`);
   }
-  return absolute;
+  return realTarget;
 }
 
 function assertTicketTargetsExist(realWorkspace: string, ticket: MicroTicket): void {
@@ -485,26 +504,42 @@ function uniqueWorkspaceRoots(roots: string[], osTempRoot: string): string[] {
 
 /**
  * Recursively copies regular files into the sandbox. Symlinks are rejected
- * fail-closed so the isolated clone can never alias the real workspace or OS.
+ * fail-closed and canonical realpaths are verified before and after each copy.
  */
 function cloneWorkspace(srcDir: string, destDir: string): void {
+  const realSrcRoot = fs.realpathSync(srcDir);
+  const realDestRoot = fs.realpathSync(destDir);
   const copyDir = (src: string, dest: string): void => {
     fs.mkdirSync(dest, { recursive: true });
+    const realDestDir = fs.realpathSync(dest);
+    if (!isCanonicalWithin(realDestRoot, realDestDir)) {
+      throw new BlueprintSecurityError('PATH_ESCAPE', 'sandbox destination directory escaped sandbox root');
+    }
     const entries = fs.readdirSync(src, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       if (entry.name === '.git') continue;
       const source = path.join(src, entry.name);
-      const target = path.join(dest, entry.name);
+      const target = path.join(realDestDir, entry.name);
       const stat = fs.lstatSync(source);
       if (stat.isSymbolicLink()) {
-        const rel = path.relative(srcDir, source).replace(/\\/g, '/');
+        const rel = path.relative(realSrcRoot, source).replace(/\\/g, '/');
         throw new BlueprintSecurityError('PATH_ESCAPE', `symlink is forbidden in workspace: ${rel}`);
       }
-      if (stat.isDirectory()) copyDir(source, target);
-      else if (stat.isFile()) fs.copyFileSync(source, target);
+      const realSource = fs.realpathSync(source);
+      if (!isCanonicalWithin(realSrcRoot, realSource)) {
+        throw new BlueprintSecurityError('PATH_ESCAPE', 'workspace entry canonical path escaped source root');
+      }
+      if (stat.isDirectory()) {
+        copyDir(realSource, target);
+      } else if (stat.isFile()) {
+        fs.copyFileSync(realSource, target);
+        if (fs.lstatSync(target).isSymbolicLink() || !isCanonicalWithin(realDestRoot, fs.realpathSync(target))) {
+          throw new BlueprintSecurityError('PATH_ESCAPE', 'copied sandbox target escaped sandbox root');
+        }
+      }
     }
   };
-  copyDir(srcDir, destDir);
+  copyDir(realSrcRoot, realDestRoot);
 }
 
 function atomicWriteFile(targetAbs: string, content: Buffer, mode?: number): void {
@@ -617,10 +652,14 @@ function commitAcceptedFiles(
     };
   }
 
+  const realRoot = fs.realpathSync(realWorkspace);
   const committedItems: typeof pending = [];
   try {
     for (const item of pending) {
       atomicWriteFile(item.realAbs, item.sandboxContent, item.backup.mode);
+      if (fs.lstatSync(item.realAbs).isSymbolicLink() || !isCanonicalWithin(realRoot, fs.realpathSync(item.realAbs))) {
+        throw new Error(`post-write canonical verification failed: ${item.file}`);
+      }
       committedItems.push(item);
     }
     return {
@@ -637,6 +676,9 @@ function commitAcceptedFiles(
     for (const item of [...committedItems].reverse()) {
       try {
         restoreBackup(item.realAbs, item.backup);
+        if (fs.lstatSync(item.realAbs).isSymbolicLink() || !isCanonicalWithin(realRoot, fs.realpathSync(item.realAbs))) {
+          throw new Error(`post-rollback canonical verification failed: ${item.file}`);
+        }
         restoredFiles.push(item.file);
       } catch (restoreErr) {
         restoreErrors.push(`${item.file}: ${restoreErr instanceof Error ? restoreErr.message : String(restoreErr)}`);
@@ -1267,14 +1309,26 @@ async function runPreparedTicket(prep: PreparedTicket, options: RunTicketOptions
 
     progress('deterministic_verification', 'running', leadAgentId);
     const verificationStarted = performance.now();
+    const verificationTimeoutMs = Math.max(50, Math.min(300_000, Number(options.verificationTimeoutMs) || 120_000));
+    const verController = new AbortController();
+    const onVerOuterAbort = () => verController.abort(options.signal?.reason);
+    if (options.signal) {
+      if (options.signal.aborted) verController.abort(options.signal.reason);
+      else options.signal.addEventListener('abort', onVerOuterAbort, { once: true });
+    }
+    const verTimer = setTimeout(() => {
+      verController.abort(new Error('V6_VERIFICATION_TIMEOUT'));
+    }, verificationTimeoutMs);
+    verTimer.unref?.();
+
     let verification: DeterministicVerificationReport;
     try {
       verification = await runDeterministicVerification({
         workspaceDir: sandboxWorkspace,
         blueprint,
         targetFiles: ticket.files,
-        ...(options.signal ? { signal: options.signal } : {}),
-        ...(options.verificationTimeoutMs !== undefined ? { timeoutMs: options.verificationTimeoutMs } : {}),
+        signal: verController.signal,
+        timeoutMs: verificationTimeoutMs,
         ...(options.verificationEnv ? { env: options.verificationEnv } : {}),
       });
     } catch (err) {
@@ -1289,6 +1343,9 @@ async function runPreparedTicket(prep: PreparedTicket, options: RunTicketOptions
         errorCode: 'VERIFICATION_FAILED',
         errorDetail: detail,
       };
+    } finally {
+      clearTimeout(verTimer);
+      options.signal?.removeEventListener('abort', onVerOuterAbort);
     }
 
     if (!verification.passed) {

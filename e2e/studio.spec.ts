@@ -425,3 +425,98 @@ test('فرقة المتخصصين البرمجيين: توجيه حتمي، تح
   await expect(page.getByTestId('fleet-dispatch-button')).toContainText('Dispatch via local model');
   await expect(agentList).toContainText('AI/ML Engineer');
 });
+
+test('خط أنابيب v6: ربط المصنع التجاري بالفرقة، تحقق صريح، وفشل مغلق بلا استدعاء نموذج', async ({ page, request }) => {
+  // 1. Commercial blueprints endpoint remains deterministic and complete.
+  const blueprintsRes = await request.get('/api/commercial/blueprints');
+  expect(blueprintsRes.ok()).toBeTruthy();
+  const blueprintsBody = await blueprintsRes.json();
+  expect(blueprintsBody.total).toBe(8);
+  const blueprintIds = blueprintsBody.blueprints.map((item: { id: string }) => item.id);
+  expect(blueprintIds).toContain('web-saas-rbac');
+  expect(blueprintIds).toContain('desktop-pos-repair-suite');
+  expect(blueprintIds).toContain('embedded-mcu-firmware');
+
+  // 2. Validation and path guards fail closed before any model invocation.
+  const invalidPayloadRes = await request.post('/api/v6/execute-ticket', { data: [] });
+  expect(invalidPayloadRes.status()).toBe(400);
+  expect((await invalidPayloadRes.json()).code).toBe('INVALID_PAYLOAD');
+
+  const noWorkspaceRes = await request.post('/api/v6/execute-ticket', {
+    data: { blueprintId: 'web-saas-rbac', ticketId: 'T1.1' },
+  });
+  expect(noWorkspaceRes.status()).toBe(400);
+  expect((await noWorkspaceRes.json()).code).toBe('WORKSPACE_REQUIRED');
+
+  const unsafePathRes = await request.post('/api/v6/execute-ticket', {
+    data: { blueprintId: 'web-saas-rbac', ticketId: 'T1.1', workspaceDir: 'C:\\Windows\\System32' },
+  });
+  expect(unsafePathRes.status()).toBe(400);
+  expect(['UNSAFE_PATH', 'PATH_ESCAPE']).toContain((await unsafePathRes.json()).code);
+
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-v6-e2e-'));
+  try {
+    const emptyWorkspace = path.join(tempRoot, 'empty-workspace');
+    fs.mkdirSync(emptyWorkspace, { recursive: true });
+
+    const unknownBlueprintRes = await request.post('/api/v6/execute-ticket', {
+      data: { blueprintId: 'does-not-exist', ticketId: 'T1.1', workspaceDir: emptyWorkspace },
+    });
+    expect(unknownBlueprintRes.status()).toBe(400);
+    expect((await unknownBlueprintRes.json()).code).toBe('UNKNOWN_BLUEPRINT');
+
+    const invalidTicketRes = await request.post('/api/v6/execute-ticket', {
+      data: { blueprintId: 'web-saas-rbac', ticketId: 'T9.9', workspaceDir: emptyWorkspace },
+    });
+    expect(invalidTicketRes.status()).toBe(400);
+    expect((await invalidTicketRes.json()).code).toBe('INVALID_TICKET');
+
+    const missingTargetRes = await request.post('/api/v6/execute-ticket', {
+      data: { blueprintId: 'web-saas-rbac', ticketId: 'T1.1', workspaceDir: emptyWorkspace },
+    });
+    expect(missingTargetRes.status()).toBe(400);
+    expect((await missingTargetRes.json()).code).toBe('MISSING_TARGET_FILE');
+
+    const invalidPlanRes = await request.post('/api/v6/execute-batch', {
+      data: { blueprintId: 'web-saas-rbac', plan: {}, workspaceDir: emptyWorkspace },
+    });
+    expect(invalidPlanRes.status()).toBe(400);
+    expect((await invalidPlanRes.json()).code).toBe('INVALID_PLAN');
+
+    const batchMissingRes = await request.post('/api/v6/execute-batch', {
+      data: { blueprintId: 'web-saas-rbac', workspaceDir: emptyWorkspace },
+    });
+    expect(batchMissingRes.status()).toBe(400);
+    expect((await batchMissingRes.json()).code).toBe('MISSING_TARGET_FILE');
+
+    // 3. Bilingual panel: select, validation errors, no fake progress/report.
+    await page.goto('/');
+    await page.getByRole('button', { name: 'أوامر الشركة' }).click();
+    const panel = page.getByTestId('enterprise-v6');
+    await expect(panel).toBeVisible();
+    await expect(panel).toContainText('تنفيذ المصنع التجاري عبر الفرقة (v6)');
+    await expect(page.getByTestId('v6-blueprint-select')).toBeVisible();
+    await expect(page.getByTestId('v6-report-empty')).toBeVisible();
+    await expect(page.getByTestId('v6-progress')).toHaveCount(0);
+
+    await page.getByTestId('v6-execute-ticket-button').click();
+    await expect(page.getByTestId('v6-error')).toContainText('أدخل مساحة عمل آمنة لوضع التنفيذ.');
+    await expect(page.getByTestId('v6-report-empty')).toBeVisible();
+
+    await page.getByTestId('v6-workspace-input').fill(emptyWorkspace);
+    await page.getByTestId('v6-ticket-input').fill('T1.1');
+    await page.getByTestId('v6-execute-ticket-button').click();
+    await expect(page.getByTestId('v6-error')).toContainText('MISSING_TARGET_FILE');
+    await expect(page.getByTestId('v6-report-empty')).toBeVisible();
+    await expect(page.getByTestId('v6-progress')).toHaveCount(0);
+
+    // 4. English toggle translates the v6 pipeline controls and labels.
+    await page.getByRole('button', { name: 'English' }).click();
+    await expect(panel).toContainText('Commercial Factory × Fleet Execution (v6)');
+    await expect(page.getByTestId('v6-blueprint-select')).toHaveAttribute('aria-label', 'Commercial blueprint');
+    await expect(page.getByTestId('v6-execute-ticket-button')).toContainText('Execute ticket');
+    await expect(page.getByTestId('v6-execute-batch-button')).toContainText('Execute full batch');
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});

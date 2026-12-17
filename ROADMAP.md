@@ -315,6 +315,7 @@ npm run restore -- <dir> --yes → RESTORE_OK
 | v5.0 — 7 أقسام R&D عميقة، معمارية 3 طبقات، مختبر هندسة عكسية | ✅ منجزة | `deep_tech_divisions.ts` · `re_lab/binary_inspector.ts` · `/api/enterprise/deep-tech` · `/api/re/*` + 8 اختبارات |
 | v6 الجزء 1 — المصنع التجاري: 8 مخططات، تفكيك مايكر، تسعير ثلاثي العملات | ✅ منجزة | `commercial/blueprint_factory.ts` · `blueprint_sources.ts` · `decomposer.ts` · `proposal_engine.ts` · `/api/commercial/*` + 16 اختباراً |
 | v6 الجزء 2 — فرقة المتخصصين البرمجيين ثنائية اللغة والموزّع المُحكم | ✅ منجزة | `fleet/capability_matrix.ts` · `agent_roster.ts` · `router.ts` · `dispatcher.ts` · `/api/fleet/*` · لوحة `EnterpriseView` + 22 اختباراً + E2E خامس عشر |
+| v6 الجزء 3 — المنسّق الكامل: تفكيك → توجيه → تنفيذ معزول → تحقق OS → اعتماد/تراجع ذري | ✅ منجزة | `orchestrator/v6_pipeline.ts` · `verification.ts` · `/api/v6/execute-ticket` · `/api/v6/execute-batch` · لوحة `enterprise-v6` + 5 اختبارات + E2E سادس عشر |
 
 **ما أُنجز فعلياً في المرحلة 1:**
 - 4 ملفات عقول (`architect`, `coder`, `healer`, `auditor`) ببارامترات حتمية (temperature 0.05–0.25، num_ctx 4096–8192) وعقود نظام، مع اختيار نموذج Ollama مثبّت فقط — لا معرّف سحابي واحد.
@@ -392,9 +393,17 @@ npm run restore -- <dir> --yes → RESTORE_OK
 - لوحة «فرقة المتخصصين البرمجيين» في `EnterpriseView.tsx` (عرض القدرات والمتخصصين، نموذج التوجيه، عرض الخطة والفرقة والمراحل، التوزيع الاستشاري/التنفيذ مع فشل مغلق في الواجهة عند غياب مساحة العمل أو ملفات الهدف) و73 مفتاح ترجمة جديداً (المجموع 609 مفاتيح).
 - E2E خامس عشر يتحقق من حتمية `/api/fleet/route` وثوابت `/api/fleet/agents` و`/api/fleet/capabilities` وأخطاء `EMPTY_MISSION`/`INVALID_PLAN`/`WORKSPACE_REQUIRED`، ولوحة الفرقة بالعربية والإنجليزية دون استدعاء نموذج حقيقي. `npm test` → 192/192، `npm run test:e2e` → 15/15، `npm run check` → `SECRETS_OK findings=0 scanned=168` و`critical 9/9`.
 
-**التالي:** اكتملت v5.0 وv6.0 (الجزءان 1 و2) — لا مرحلة تالية؛ أي عمل جديد يُسجَّل أولاً في `BACKLOG.md` بقرار وتاريخ.
+**ما أُنجز فعلياً في v6 الجزء 3 (المنسّق الكامل — End-to-End Autonomous Execution Loop):**
+- `orchestrator/v6_pipeline.ts`: يربط تفكيك المخطط التجاري بتوجيه حتمي عبر `router.ts` ثم توزيع `dispatcher.ts` في وضع `implement` داخل نسخة عمل معزولة تحت `os.tmpdir()` (رفض الروابط الرمزية وحارس `realpath` للمساحة والهدف والنسخة والاعتماد والتراجع)، مع تحقق مسبق من مساحة العمل الحقيقية والمخطط والخطة والتذكرة وملفات الهدف قبل أي استدعاء نموذج. كل مرحلة تُسجَّل في `audit_ledger` وتُبثّ على `work_order`: `v6.route` → `v6.local_generation` → `v6.security_syntax_gates` → `v6.verification` → `v6.accept` أو `v6.rollback` → `v6.ticket_complete`.
+- `orchestrator/verification.ts`: محقق OS حتمي بعمليات فرعية بلا shell وبيئة معقّمة ومهلة اختيارية وإلغاء وسقف مخرجات: `tsc --noEmit` + `node:test` لـ TypeScript، `py_compile` + `unittest` لبايثون، فحص/ترجمة/تشغيل لـ C/C++، و`JSON.parse` للأهداف JSON؛ يرفض الأوامر غير المسموحة ويفشل مغلقاً عند غياب الأدوات أو عدم تشغيل اختبارات.
+- الاعتماد ذري بلقطات بايتات واحتياطي مؤقت + إعادة تسمية؛ أي فشل بوابة أو تحقق يستعيد النسخ الأصلية بالكامل ويُبقي `verificationRan:false`، ولا يصبح `true` إلا بعد نجاح التحقق الفعلي واكتمال الاعتماد. التنفيذ الدفعي يتوقف عند أول تذكرة فاشلة مع الإبقاء على الاعتمادات السابقة.
+- مسارات `POST /api/v6/execute-ticket` و`POST /api/v6/execute-batch` في `server.ts` ضمن محدود المعدل، مع تمرير `onEvent`/`audit`/`resolveModel` عبر `brainInferenceOptions` و`resolveBrainModel` و`local_synthesis` → `llama-bridge` فقط (صفر سقوط سحابي)، وأخطاء التحقق المسبق 400 برمز صريح وأخطاء البوابات تقرير 200 بـ `passed:false`.
+- لوحة `enterprise-v6` في `EnterpriseView.tsx`: اختيار المخطط، موجز اختياري، مساحة عمل، معرّف تذكرة اختياري، زرّا تنفيذ تذكرة/دفعة، وأشرطة تقدم حية لكل تذكرة (`routing → local_generation → security_syntax_gates → deterministic_verification → accept/rollback`) مع تقرير نهائي وأخطاء عربية/إنجليزية؛ 23 مفتاح ترجمة جديداً (المجموع 632).
+- 5 اختبارات في `orchestrator/v6_pipeline.test.ts` (TypeScript ناجح باعتماد ذري، تراجع عند فشل التحقق، تخطي التحقق عند فشل الموزّع، دفعة تتوقف عند أول فشل، وشروط مسبقة/محلل أوامر) وE2E سادس عشر يغطي التحقق المسبق والفشل المغلق واللوحة باللغتين دون استدعاء نموذج. `npm test` → 197/197، `npm run test:e2e` → 16/16، `npm run check` → `SECRETS_OK findings=0 scanned=171` و`critical 9/9`، و`ai_pipeline.ts` لم يُلمس.
+
+**التالي:** اكتملت v5.0 وv6.0 (الأجزاء 1 و2 و3) — لا مرحلة تالية؛ أي عمل جديد يُسجَّل أولاً في `BACKLOG.md` بقرار وتاريخ.
 
 **التوقيع:** المهندس بشار — owner & executor
-**آخر تحديث:** 16 ديسمبر 2026
+**آخر تحديث:** 17 ديسمبر 2026
 
 > الوثيقة المرجعية للحالة الآن: `INVENTORY.md`. خطة التشغيل: `OPS.md`. الحدود: `LIMITATIONS.md`.

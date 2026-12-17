@@ -10,6 +10,7 @@
  * there is no cloud fallback anywhere.
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -213,6 +214,16 @@ const PLACEHOLDER_PATTERNS: RegExp[] = [
   /\bnot\s+implemented\b/i,
   /\bcoming\s+soon\b/i,
 ];
+const DANGEROUS_IMPLEMENT_PATTERNS: Array<{ label: string; regex: RegExp }> = [
+  { label: 'eval() invocation', regex: /\beval\s*\(/ },
+  { label: 'new Function() dynamic code', regex: /\bnew\s+Function\s*\(/ },
+  { label: 'child_process / shell execution', regex: /\bchild_process\b|\b(?:execSync|execFileSync|spawnSync|execFile)\s*\(/ },
+  { label: 'destructive rm -rf command', regex: /\brm\s+(?:-[a-zA-Z]*r[a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*r)\b/i },
+  { label: 'destructive disk format / mkfs command', regex: /\bformat(?:\.com)?\s+[a-zA-Z]:|\bmkfs(?:\.[a-z0-9]+)?\b/i },
+  { label: 'registry deletion (reg delete)', regex: /\breg(?:\.exe)?\s+delete\b/i },
+  { label: 'direct environment access (process.env / os.environ)', regex: /\bprocess\.env\b|\bos\.environ\b/ },
+  { label: 'SSH key or credential reference', regex: /~\/\.ssh\b|\/\.ssh\/|\bid_(?:rsa|ed25519|ecdsa|dsa)\b|\bauthorized_keys\b|-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----/ },
+];
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -315,6 +326,18 @@ function findPlaceholder(content: string): string | null {
   return null;
 }
 
+export function findDangerousImplementPattern(content: string): { line: number; label: string } | null {
+  const lines = content.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    for (const rule of DANGEROUS_IMPLEMENT_PATTERNS) {
+      if (rule.regex.test(lines[i])) {
+        return { line: i + 1, label: rule.label };
+      }
+    }
+  }
+  return null;
+}
+
 function clampInt(value: number | undefined, fallback: number, min: number, max: number): number {
   const num = Number(value);
   if (!Number.isFinite(num)) return fallback;
@@ -376,29 +399,65 @@ function isWithinRoot(root: string, candidate: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
-/** Resolves a safe relative path inside workspace and rejects symlink segments. */
-function resolveConfinedPath(workspaceDir: string, relativePath: string): string {
+function canonicalRealRoot(workspaceDir: string): string {
+  try {
+    return fs.realpathSync(workspaceDir);
+  } catch {
+    throw new FleetDispatchError('WORKSPACE_NOT_FOUND', 'workspace directory cannot be canonicalized');
+  }
+}
+
+/**
+ * Resolves a safe relative path inside `workspaceDir` using canonical
+ * `fs.realpathSync` containment to prevent symlink escapes and traversal.
+ */
+function resolveConfinedPath(workspaceDir: string, relativePath: string, mustExist = false): {
+  abs: string;
+  realRoot: string;
+  realTarget: string;
+} {
   const safe = isSafeRelativePath(relativePath);
   if (!safe) throw new FleetDispatchError('UNSAFE_TARGET_PATH', `unsafe relative path: ${relativePath}`);
+  const realRoot = canonicalRealRoot(workspaceDir);
   const segments = safe.split('/');
-  let current = workspaceDir;
+  let current = realRoot;
+  let lastExistingReal = realRoot;
   for (const segment of segments) {
     current = path.join(current, segment);
     let stat: fs.Stats;
     try {
       stat = fs.lstatSync(current);
     } catch {
+      if (mustExist) {
+        throw new FleetDispatchError('MISSING_TARGET_FILE', `target file does not exist: ${safe}`);
+      }
       break;
     }
     if (stat.isSymbolicLink()) {
       throw new FleetDispatchError('UNSAFE_TARGET_PATH', `symlink is forbidden in path: ${safe}`);
     }
+    lastExistingReal = fs.realpathSync(current);
+    if (!isWithinRoot(realRoot, lastExistingReal)) {
+      throw new FleetDispatchError('UNSAFE_TARGET_PATH', `canonical path escapes workspace: ${safe}`);
+    }
   }
-  const target = path.resolve(workspaceDir, ...segments);
-  if (!isWithinRoot(workspaceDir, target)) {
+  const target = path.resolve(realRoot, ...segments);
+  if (!isWithinRoot(realRoot, target)) {
     throw new FleetDispatchError('UNSAFE_TARGET_PATH', `path escapes workspace: ${relativePath}`);
   }
-  return target;
+  if (mustExist) {
+    let realTarget: string;
+    try {
+      realTarget = fs.realpathSync(target);
+    } catch {
+      throw new FleetDispatchError('MISSING_TARGET_FILE', `target file does not exist: ${safe}`);
+    }
+    if (!isWithinRoot(realRoot, realTarget)) {
+      throw new FleetDispatchError('UNSAFE_TARGET_PATH', `canonical path escapes workspace: ${safe}`);
+    }
+    return { abs: target, realRoot, realTarget };
+  }
+  return { abs: target, realRoot, realTarget: lastExistingReal };
 }
 
 function normalizeTargetFiles(input: string[] | undefined): string[] {
@@ -420,7 +479,7 @@ function normalizeTargetFiles(input: string[] | undefined): string[] {
 function readTargetFiles(workspaceDir: string, targetFiles: string[]): Record<string, string> {
   const files: Record<string, string> = {};
   for (const relativePath of targetFiles) {
-    const abs = resolveConfinedPath(workspaceDir, relativePath);
+    const { abs, realRoot, realTarget } = resolveConfinedPath(workspaceDir, relativePath, true);
     let stat: fs.Stats;
     try {
       stat = fs.lstatSync(abs);
@@ -433,15 +492,55 @@ function readTargetFiles(workspaceDir: string, targetFiles: string[]): Record<st
     if (stat.size > MAX_TARGET_BYTES) {
       throw new FleetDispatchError('INVALID_TARGET_FILES', `target file exceeds ${MAX_TARGET_BYTES} bytes: ${relativePath}`);
     }
-    files[relativePath] = fs.readFileSync(abs, 'utf8');
+    const content = fs.readFileSync(realTarget, 'utf8');
+    // Post-read canonical realpath check defends against TOCTOU symlink swaps.
+    const realAfter = fs.realpathSync(abs);
+    if (realAfter !== realTarget || !isWithinRoot(realRoot, realAfter) || fs.lstatSync(abs).isSymbolicLink()) {
+      throw new FleetDispatchError('UNSAFE_TARGET_PATH', `target path changed or escaped workspace during read: ${relativePath}`);
+    }
+    files[relativePath] = content;
   }
   return files;
 }
 
 function confinedWrite(workspaceDir: string, relativePath: string, content: string): void {
-  const abs = resolveConfinedPath(workspaceDir, relativePath);
-  fs.mkdirSync(path.dirname(abs), { recursive: true });
-  fs.writeFileSync(abs, content, 'utf8');
+  const { abs, realRoot } = resolveConfinedPath(workspaceDir, relativePath, false);
+  const parentDir = path.dirname(abs);
+  fs.mkdirSync(parentDir, { recursive: true });
+  const realParent = fs.realpathSync(parentDir);
+  if (!isWithinRoot(realRoot, realParent)) {
+    throw new FleetDispatchError('UNSAFE_TARGET_PATH', `parent directory escapes workspace: ${relativePath}`);
+  }
+  if (fs.existsSync(abs)) {
+    const preStat = fs.lstatSync(abs);
+    if (preStat.isSymbolicLink() || !isWithinRoot(realRoot, fs.realpathSync(abs))) {
+      throw new FleetDispatchError('UNSAFE_TARGET_PATH', `target escapes workspace before write: ${relativePath}`);
+    }
+  }
+  const tmp = path.join(realParent, `.${path.basename(abs)}.fleet-tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
+  const finalTarget = path.join(realParent, path.basename(abs));
+  try {
+    fs.writeFileSync(tmp, content, 'utf8');
+    fs.renameSync(tmp, finalTarget);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    } catch {
+      // Best-effort temp cleanup.
+    }
+    throw err;
+  }
+  // Post-write canonical realpath verification.
+  const postStat = fs.lstatSync(finalTarget);
+  const realAfter = fs.realpathSync(finalTarget);
+  if (postStat.isSymbolicLink() || !isWithinRoot(realRoot, realAfter)) {
+    try {
+      fs.unlinkSync(finalTarget);
+    } catch {
+      // Best-effort removal if an escape somehow occurred.
+    }
+    throw new FleetDispatchError('UNSAFE_TARGET_PATH', `target escaped workspace after write: ${relativePath}`);
+  }
 }
 
 function checkAdvisoryCitations(
@@ -510,8 +609,27 @@ function checkAdvisoryCitations(
         citationsChecked,
       };
     }
+    const realRoot = canonicalRealRoot(workspaceDir);
+    const realCited = fs.realpathSync(abs);
+    if (!isWithinRoot(realRoot, realCited) || fs.lstatSync(abs).isSymbolicLink()) {
+      return {
+        ok: false,
+        errorCode: 'HALLUCINATED_EVIDENCE',
+        errorDetail: `citation canonical path escapes workspace: ${safe}`,
+        citationsChecked,
+      };
+    }
     if (finding.line !== undefined) {
-      const content = fs.readFileSync(abs, 'utf8');
+      const content = fs.readFileSync(realCited, 'utf8');
+      const realAfter = fs.realpathSync(abs);
+      if (realAfter !== realCited || !isWithinRoot(realRoot, realAfter)) {
+        return {
+          ok: false,
+          errorCode: 'HALLUCINATED_EVIDENCE',
+          errorDetail: `citation canonical path changed during read: ${safe}`,
+          citationsChecked,
+        };
+      }
       const lineCount = content.split(/\r?\n/).length;
       if (finding.line > lineCount) {
         return {
@@ -723,21 +841,35 @@ export async function dispatchFleetMission(params: DispatchFleetMissionParams): 
     const timed = withTimeout(params.signal, timeoutMs);
     let synthOutput: FleetSynthesisOutput | undefined;
     let synthThrew: unknown;
+    let abortRaceReject: (() => void) | undefined;
+    const onRaceAbort = () => abortRaceReject?.();
+    const abortRace = new Promise<never>((_resolve, reject) => {
+      abortRaceReject = () => reject(new Error(timed.timedOut() ? 'FLEET_STAGE_TIMEOUT' : 'FLEET_STAGE_ABORTED'));
+      if (timed.signal.aborted) {
+        abortRaceReject();
+      } else {
+        timed.signal.addEventListener('abort', onRaceAbort, { once: true });
+      }
+    });
     try {
-      synthOutput = await synthesize({
-        agent,
-        stageIndex: stage.index,
-        mode,
-        prompt,
-        system,
-        model,
-        numCtx,
-        numPredict,
-        signal: timed.signal,
-      });
+      synthOutput = await Promise.race([
+        synthesize({
+          agent,
+          stageIndex: stage.index,
+          mode,
+          prompt,
+          system,
+          model,
+          numCtx,
+          numPredict,
+          signal: timed.signal,
+        }),
+        abortRace,
+      ]);
     } catch (err) {
       synthThrew = err;
     } finally {
+      timed.signal.removeEventListener('abort', onRaceAbort);
       timed.done();
     }
 
@@ -812,6 +944,14 @@ export async function dispatchFleetMission(params: DispatchFleetMissionParams): 
         if (placeholder) {
           emitPhase('security_syntax_gates', 'failed', stage.agentId, stage.index);
           failStage('PLACEHOLDER_STUB', `${file.path}: placeholder marker detected (${placeholder})`);
+          rejected = true;
+          break;
+        }
+        const dangerous = findDangerousImplementPattern(file.content);
+        if (dangerous) {
+          stageResult.securityFindings = (stageResult.securityFindings ?? 0) + 1;
+          emitPhase('security_syntax_gates', 'failed', stage.agentId, stage.index);
+          failStage('SECURITY_GATE_FAILED', `${file.path}:${dangerous.line} — Forbidden pattern: ${dangerous.label}`);
           rejected = true;
           break;
         }

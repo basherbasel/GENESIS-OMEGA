@@ -275,6 +275,18 @@ interface V6LiveProgress {
   agentId: string | null;
 }
 
+interface V6TicketReportSummary {
+  ticketId: string;
+  ticketIndex: number;
+  ticketCount: number;
+  agentId: string;
+  phase: 'accept' | 'rollback';
+  passed: boolean;
+  accepted: boolean;
+  rolledBack: boolean;
+  verificationRan: boolean;
+}
+
 interface V6ReportSummary {
   kind: 'ticket' | 'batch';
   planId: string;
@@ -282,12 +294,18 @@ interface V6ReportSummary {
   passed: boolean;
   verificationRan: boolean;
   filesWritten: string[];
+  ticketId?: string;
+  ticketIndex?: number;
+  ticketCount?: number;
+  agentId?: string;
+  phase?: 'accept' | 'rollback';
   accepted?: boolean;
   rolledBack?: boolean;
   totalTickets?: number;
   executedTickets?: number;
   acceptedTickets?: number;
   rolledBackTickets?: number;
+  tickets?: V6TicketReportSummary[];
   errorCode?: string;
   errorDetail?: string;
 }
@@ -359,7 +377,7 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ language }) => {
   const [v6TicketId, setV6TicketId] = useState('');
   const [v6Busy, setV6Busy] = useState(false);
   const [v6Error, setV6Error] = useState<string | null>(null);
-  const [v6Progress, setV6Progress] = useState<V6LiveProgress | null>(null);
+  const [v6Progress, setV6Progress] = useState<Record<string, V6LiveProgress>>({});
   const [v6Report, setV6Report] = useState<V6ReportSummary | null>(null);
 
   const refresh = useCallback(async () => {
@@ -399,7 +417,7 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ language }) => {
         const frame = JSON.parse((message as MessageEvent).data) as { payload?: Record<string, unknown> };
         const payload = frame.payload;
         if (payload && payload.type === 'v6.ticket_progress') {
-          setV6Progress({
+          const row: V6LiveProgress = {
             planId: String(payload.planId || ''),
             blueprintId: String(payload.blueprintId || ''),
             ticketId: String(payload.ticketId || ''),
@@ -409,10 +427,36 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ language }) => {
             status: payload.status as V6LiveProgress['status'],
             percent: Number(payload.percent || 0),
             agentId: typeof payload.agentId === 'string' ? payload.agentId : null,
-          });
+          };
+          if (row.ticketId) {
+            setV6Progress((previous) => ({ ...previous, [row.ticketId]: row }));
+          }
           return;
         }
-        if (payload && (payload.type === 'v6.ticket_complete' || payload.type === 'v6.batch_complete' || payload.type === 'fleet.stage' || payload.type === 'fleet.complete')) {
+        if (payload && payload.type === 'v6.ticket_complete') {
+          const ticketId = String(payload.ticketId || '');
+          if (ticketId) {
+            setV6Progress((previous) => {
+              const existing = previous[ticketId];
+              return {
+                ...previous,
+                [ticketId]: {
+                  planId: existing?.planId || String(payload.planId || ''),
+                  blueprintId: existing?.blueprintId || String(payload.blueprintId || ''),
+                  ticketId,
+                  ticketIndex: existing?.ticketIndex ?? Number(payload.ticketIndex || 0),
+                  ticketCount: existing?.ticketCount ?? Number(payload.ticketCount || 1),
+                  phase: payload.passed ? 'accept' : 'rollback',
+                  status: payload.passed ? 'completed' : 'failed',
+                  percent: 100,
+                  agentId: existing?.agentId ?? null,
+                },
+              };
+            });
+          }
+          return;
+        }
+        if (payload && (payload.type === 'v6.batch_complete' || payload.type === 'fleet.stage' || payload.type === 'fleet.complete')) {
           return;
         }
       } catch {
@@ -714,7 +758,7 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ language }) => {
     }
     setV6Busy(true);
     setV6Error(null);
-    setV6Progress(null);
+    setV6Progress({});
     setV6Report(null);
     try {
       const endpoint = modeKind === 'ticket' ? '/api/v6/execute-ticket' : '/api/v6/execute-batch';
@@ -733,6 +777,28 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ language }) => {
       if (!response.ok || !data.report) {
         throw new Error(`${data.code ? `${data.code}: ` : ''}${data.error || 'v6 execution failed'}`);
       }
+      const finalRows: Record<string, V6LiveProgress> = {};
+      const finalTickets: V6TicketReportSummary[] =
+        data.report.kind === 'batch' && Array.isArray(data.report.tickets)
+          ? data.report.tickets
+          : data.report.ticketId
+            ? [data.report as V6TicketReportSummary]
+            : [];
+      for (const ticket of finalTickets) {
+        if (!ticket.ticketId) continue;
+        finalRows[ticket.ticketId] = {
+          planId: data.report.planId,
+          blueprintId: data.report.blueprintId,
+          ticketId: ticket.ticketId,
+          ticketIndex: Number(ticket.ticketIndex || 0),
+          ticketCount: Number(ticket.ticketCount || 1),
+          phase: ticket.phase === 'rollback' ? 'rollback' : 'accept',
+          status: ticket.passed ? 'completed' : 'failed',
+          percent: 100,
+          agentId: ticket.agentId || null,
+        };
+      }
+      if (Object.keys(finalRows).length > 0) setV6Progress(finalRows);
       setV6Report(data.report);
     } catch (err) {
       setV6Error(err instanceof Error ? err.message : 'v6 execution failed');
@@ -1500,7 +1566,8 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ language }) => {
           )}
         </div>
 
-        <div className="space-y-2 rounded border border-slate-800 px-3 py-2" data-testid="v6-pipeline-panel">
+        <div data-testid="enterprise-v6">
+          <div className="space-y-2 rounded border border-slate-800 px-3 py-2" data-testid="v6-pipeline-panel">
           <h3 className="text-[11px] font-medium text-cyan-300">{tr('v6.title')}</h3>
           <p className="text-[11px] text-slate-500">{tr('v6.hint')}</p>
           {v6Error && (
@@ -1572,28 +1639,35 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ language }) => {
             </button>
           </div>
 
-          {v6Progress && (
-            <div className="space-y-1.5 rounded border border-slate-800 px-2 py-2 text-[11px]" data-testid="v6-progress-bar">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-slate-300">
-                <span>
-                  {tr('v6.progress')}: {v6PhaseLabel(v6Progress.phase)} ({v6Progress.ticketId} · {v6Progress.ticketIndex + 1}/{v6Progress.ticketCount})
-                </span>
-                <span className="font-mono text-cyan-400">
-                  {v6Progress.percent}%{v6Progress.agentId ? ` · ${v6Progress.agentId}` : ''}
-                </span>
-              </div>
-              <div className="h-2 w-full overflow-hidden rounded bg-slate-800">
-                <div
-                  className={`h-full transition-all duration-200 ${
-                    v6Progress.status === 'failed'
-                      ? 'bg-rose-500'
-                      : v6Progress.phase === 'accept'
-                        ? 'bg-emerald-500'
-                        : 'bg-cyan-500'
-                  }`}
-                  style={{ width: `${Math.max(0, Math.min(100, v6Progress.percent))}%` }}
-                />
-              </div>
+          {Object.keys(v6Progress).length > 0 && (
+            <div className="space-y-2 rounded border border-slate-800 px-2 py-2 text-[11px]" data-testid="v6-progress">
+              <h4 className="text-[11px] font-medium text-cyan-300">{tr('v6.progress')}</h4>
+              {Object.values(v6Progress)
+                .sort((a, b) => a.ticketIndex - b.ticketIndex)
+                .map((row) => (
+                  <div key={row.ticketId} className="space-y-1" data-testid={`v6-progress-row-${row.ticketId}`}>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-slate-300">
+                      <span>
+                        {tr('v6.ticketLabel')} {row.ticketId} · {v6PhaseLabel(row.phase)} ({row.ticketIndex + 1}/{row.ticketCount})
+                      </span>
+                      <span className="font-mono text-cyan-400">
+                        {row.percent}%{row.agentId ? ` · ${row.agentId}` : ''}
+                      </span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded bg-slate-800" data-testid="v6-progress-bar">
+                      <div
+                        className={`h-full transition-all duration-200 ${
+                          row.status === 'failed'
+                            ? 'bg-rose-500'
+                            : row.phase === 'accept'
+                              ? 'bg-emerald-500'
+                              : 'bg-cyan-500'
+                        }`}
+                        style={{ width: `${Math.max(0, Math.min(100, row.percent))}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
             </div>
           )}
 
@@ -1623,6 +1697,7 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ language }) => {
               {tr('v6.noReport')}
             </p>
           )}
+        </div>
         </div>
       </section>
     </main>

@@ -11,8 +11,8 @@ sh scripts/bootstrap.sh --pull-models    # يسحب النماذج صراحةً 
 npm install
 cp .env.example .env.local   # أضف GEMINI_API_KEY اختيارياً للتوليد السحابي
 npm run dev                  # http://127.0.0.1:3000
-npm test                     # 192 اختبار وحدة/تكامل
-npm run test:e2e             # 15 اختبار متصفح حقيقية (Playwright)
+npm test                     # 197 اختبار وحدة/تكامل
+npm run test:e2e             # 16 اختبار متصفح حقيقية (Playwright)
 npm run check                # lint + test + secrets + doctor
 ```
 
@@ -289,9 +289,26 @@ curl -X POST http://localhost:3000/api/fleet/dispatch \
 - `POST /api/fleet/route` — deterministic Arabic/English router (diacritics/tatweel normalisation, language detection from text and file hints, SHA-256 plan id, bounded stage prompts ≤ 6000 chars). Same input → identical plan.
 - `POST /api/fleet/dispatch` — grounded, rate-limited dispatcher. `advisory` returns strict JSON and verifies every file/line citation against real files without writing or executing; `implement` requires an allowed workspace and explicit target files, enforces strict JSON, placeholder/secret/dangerous-pattern/syntax/import/symbol gates, and writes atomically only after all stages pass. All inference goes through `local_synthesis` → `llama-bridge` with timeouts and AbortSignal; failures close with explicit codes. `verificationRan` is always `false` because the dispatcher does not run project test suites, and the panel states this explicitly.
 
+## v6 End-to-End Orchestrator (Part 3)
+
+`src/lib/orchestrator/v6_pipeline.ts` links the commercial factory (Part 1) to the specialist fleet (Part 2) in a fail-closed loop. Both endpoints are rate-limited, validate the real workspace inside allowed roots before any blueprint/ticket/model work, clone the workspace into an isolated directory under `os.tmpdir()` (symlinks rejected, canonical `realpath` confinement), dispatch each micro-ticket in `implement` mode via `local_synthesis` → `llama-bridge` with zero cloud fallback, run **real deterministic OS verification** (TypeScript `tsc --noEmit` + `node:test`, Python `py_compile` + `unittest`, C/C++ syntax/compile/run, JSON parse), and atomically commit accepted files with byte-snapshot rollback on any failure.
+
+```bash
+curl -X POST http://localhost:3000/api/v6/execute-ticket \
+  -H 'Content-Type: application/json' \
+  -d '{"blueprintId":"web-saas-rbac","workspaceDir":"data/workspaces/commercial/web-saas-rbac","ticketId":"T2.1"}'
+curl -X POST http://localhost:3000/api/v6/execute-batch \
+  -H 'Content-Type: application/json' \
+  -d '{"blueprintId":"web-saas-rbac","workspaceDir":"data/workspaces/commercial/web-saas-rbac"}'
+```
+
+- `POST /api/v6/execute-ticket` — executes one ticket end-to-end. Progress events `v6.ticket_progress`, `v6.ticket_complete` and `v6.batch_complete` are published on the `work_order` SSE topic; every phase (`v6.route`, `v6.local_generation`, `v6.security_syntax_gates`, `v6.verification`, `v6.accept`/`v6.rollback`, `v6.ticket_complete`) is recorded in the audit ledger. `verificationRan` is `true` only after real verification passes and the files are committed.
+- `POST /api/v6/execute-batch` — decomposes the blueprint, validates every ticket's target files and routing up front, then executes sequentially and stops on the first failed ticket while keeping previously accepted commits; the failing ticket is rolled back atomically.
+- The **أوامر الشركة** tab includes the `enterprise-v6` panel with a live per-ticket progress bar (`routing → local_generation → security_syntax_gates → deterministic_verification → accept/rollback`), bilingual Arabic/English labels and fail-closed client errors.
+
 ## Verification & integrity policy
 
-- `npm test` runs **every** unit/integration test file under `src/lib/*.test.ts` (35 files, 192 cases). Browser tests are separate: `npm run test:e2e` (15 cases, including the v5 bilingual RE lab and the v6 fleet panel). It is the
+- `npm test` runs **every** unit/integration test file under `src/lib/*.test.ts` (36 files, 197 cases). Browser tests are separate: `npm run test:e2e` (16 cases, including the v5 bilingual RE lab, the v6 fleet panel and the v6 pipeline validation/panel flow). It is the
   canonical check; `npm run lint` / `npx tsc --noEmit` must also pass with zero errors.
 - Verification reports count **only tests the OS runner actually executed**. When no test
   suite exists in a generated project, the report says so explicitly instead of inventing

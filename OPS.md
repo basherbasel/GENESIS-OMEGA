@@ -6,14 +6,14 @@
 
 | الركن | الملف المرجعي | ما يضمنه |
 |---|---|---|
-| جرد الملفات والاختبارات | `INVENTORY.md` | 168 ملفاً، 35 ملف اختبار، 192 حالة — بالأوامر لا بالتقدير |
+| جرد الملفات والاختبارات | `INVENTORY.md` | 171 ملفاً، 36 ملف اختبار، 197 حالة — بالأوامر لا بالتقدير |
 | مخزن الحالة | `data/omega_store.db` (WAL) + مرآة `omega_store.json` | كتابة ذرية، وهجرة تلقائية من المرآة عند الاستعادة |
 | البث المباشر | `GET /api/events` (SSE) | `event: ready` و`event: state` و`event: job`، نبضة كل 15 ثانية |
 | المهام الخلفية | `POST /api/jobs` + `GET /api/jobs/:id` | يُعيد `jobId` فوراً؛ الحالة `queued/running/done/failed` وتُدفع عبر SSE |
 | لوحة القياسات | تبويب «لوحة القياسات» | أرقام من المتجر مباشرة؛ أشرطة CSS بلا مكتبة خارجية |
 | تقرير PDF | زر «حفظ PDF» → `report/html?print=1` | طباعة المتصفح إلى PDF؛ لا مولّد أصلي |
 | اللغة | زر `English`/`العربية` في الشريط | يبدّل نصوص الواجهة الثابتة ويُحفظ في `localStorage` |
-| خارطة التوسّع | `ROADMAP.md` | المراحل 0–4 + خارطة v2.0–v6.0 (v6 الجزء 1 والجزء 2 ✅) |
+| خارطة التوسّع | `ROADMAP.md` | المراحل 0–4 + خارطة v2.0–v6.0 (v6 الأجزاء 1 و2 و3 ✅) |
 | النسخ والاستعادة | `RECOVERY.md` | استعادة فعلية موثّقة بتاريخ |
 | الحدود المعروفة | `LIMITATIONS.md` | ما لا يفعله العزل ولا يتحقق منه النظام |
 | القرارات | `DECISIONS.md` | لماذا لا Docker ولماذا 3 مشاريع |
@@ -24,10 +24,10 @@
 ```
 npm run dev            تشغيل الاستوديو على 127.0.0.1:3000
 npm run backup         نسخ حالة التشغيل
-npm run check          lint + 192 اختبار + فحص أسرار + doctor
+npm run check          lint + 197 اختبار + فحص أسرار + doctor
 npm run doctor         فحص جاهزية مفصّل بجدول [✓/✗/—]
 npm run doctor -- --ci فحص CI: البوابات المحمولة تُنفَّذ، والبوابات المضيفة تُعلَن كمتخطاة لا كنجاح صامت
-npm run test:e2e    15 اختبار متصفح حقيقي (Playwright chromium)، منفصل عن npm test
+npm run test:e2e    16 اختبار متصفح حقيقي (Playwright chromium)، منفصل عن npm test
 npm run check:secrets  فحص الملفات المتتبعة لأنماط البيانات السرية
 scripts/bootstrap.ps1 [-PullModels]   تهيئة Windows (Node≥20 + Ollama + install + doctor + check)
 scripts/bootstrap.sh [--pull-models]  تهيئة Linux/macOS (نفس البوابات)
@@ -85,9 +85,17 @@ curl -X POST http://127.0.0.1:3000/api/fleet/route \
   -H 'Content-Type: application/json' \
   -d '{"mission":"ابنِ نموذج تعلم آلي لتصنيف النصوص باستخدام Python مع تقييم على بيانات محجوزة","reportLanguage":"ar"}'
 # ثم أرسل الخطة الناتجة إلى POST /api/fleet/dispatch مع mode=advisory أو mode=implement (يتطلب workspaceDir وtargetFiles).
+
+# v6 الجزء 3: المنسّق الكامل (تذكرة واحدة أو خطة كاملة) — يتطلب مساحة عمل آمنة تحت data/workspaces أو projects أو os.tmpdir()
+curl -X POST http://127.0.0.1:3000/api/v6/execute-ticket \
+  -H 'Content-Type: application/json' \
+  -d '{"blueprintId":"web-saas-rbac","workspaceDir":"data/workspaces/commercial/web-saas-rbac","ticketId":"T2.1"}'
+curl -X POST http://127.0.0.1:3000/api/v6/execute-batch \
+  -H 'Content-Type: application/json' \
+  -d '{"blueprintId":"web-saas-rbac","workspaceDir":"data/workspaces/commercial/web-saas-rbac"}'
 ```
 
-مراحل التدقيق والتطوير تُبثّ على `/api/events` تحت الموضوع `ingest` وتظهر مباشرة في تبويب أوامر الشركة. توزيع الفرقة (`/api/fleet/dispatch`) محدود المعدل ويُبثّ على الموضوع `work_order`، ولوحة «فرقة المتخصصين البرمجيين» في تبويب أوامر الشركة تعرض القدرات وتوجّه المهام وتُظهر تقرير التوزيع وفشله المغلق.
+مراحل التدقيق والتطوير تُبثّ على `/api/events` تحت الموضوع `ingest` وتظهر مباشرة في تبويب أوامر الشركة. توزيع الفرقة (`/api/fleet/dispatch`) محدود المعدل ويُبثّ على الموضوع `work_order`، ولوحة «فرقة المتخصصين البرمجيين» في تبويب أوامر الشركة تعرض القدرات وتوجّه المهام وتُظهر تقرير التوزيع وفشله المغلق. منسّق v6 (`/api/v6/execute-ticket` و`/api/v6/execute-batch`) محدود المعدل أيضاً، يبثّ `v6.ticket_progress`/`v6.ticket_complete`/`v6.batch_complete` على `work_order`، ويعرض شريط تقدم حياً لكل تذكرة في لوحة `enterprise-v6`.
 
 ## التهيئة على جهاز جديد
 
@@ -160,7 +168,7 @@ sh scripts/bootstrap.sh --create-brains
 ## حدود التشغيل
 
 - الخادم افتراضياً يربط على 127.0.0.1 فقط؛ `binding_guard.ts` يرفض 0.0.0.0 بلا `OMEGA_API_KEY`.
-- rate limit مطبّق على `/api/projects` و`/api/voice/*` و`/api/solutions/generate` و`/api/fleet/dispatch` بـ 120/دقيقة؛ يمكن تضييقه بـ `OMEGA_RATE_LIMIT_MAX`.
+- rate limit مطبّق على `/api/projects` و`/api/voice/*` و`/api/solutions/generate` و`/api/fleet/dispatch` و`/api/v6/*` بـ 120/دقيقة؛ يمكن تضييقه بـ `OMEGA_RATE_LIMIT_MAX`.
 - بقية مسارات `/api/*` و`/sandbox/*` غير محدودة؛ لا تعرض المنفذ للشبكة.
 - `/api/projects/:id/sandbox/start` يشغّل العملية داخل Job Object على Windows؛ الإيقاف يقتل الأبناء تلقائياً.
 - على Linux/macOS يفشل بـ `SANDBOX_UNAVAILABLE` لأن تغليف bwrap/sandbox-exec غير مطبّق بعد.
