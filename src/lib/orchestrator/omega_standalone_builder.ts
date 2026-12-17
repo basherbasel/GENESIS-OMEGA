@@ -1,0 +1,294 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { MemoryBudgetGuard } from '../runtime/memory_guard.js';
+import {
+  buildSoftwareCompanySystem,
+  evaluateDeterministicExpression,
+  type AlgorithmSpec,
+  type CompanyArtifact,
+  type EquationSpec,
+} from './omega_math_and_polyglot.js';
+
+export type ProjectTargetKind =
+  | 'project'
+  | 'app'
+  | 'program'
+  | 'server'
+  | 'website'
+  | 'script'
+  | 'code'
+  | 'data'
+  | 'math'
+  | 'assembly';
+
+export interface StandaloneBuildRequest {
+  name: string;
+  kind: ProjectTargetKind;
+  idea: string;
+  languages: string[];
+  requirements?: string[];
+  materialsAndReferences?: string[];
+  equations?: EquationSpec[];
+  algorithms?: AlgorithmSpec[];
+  outputRootDir?: string;
+  maxDurationMs?: number;
+}
+
+export interface StandaloneBuildResult {
+  status: 'BUILT_AND_VERIFIED' | 'FAIL_CLOSED';
+  rejectionCode?: string;
+  projectDir?: string;
+  generatedFiles: string[];
+  reportSummary: string[];
+  rssBytes: number;
+}
+
+function sanitizeSegment(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return cleaned || 'omega-target';
+}
+
+function defaultStarterArtifacts(kind: ProjectTargetKind, safeName: string): CompanyArtifact[] {
+  switch (kind) {
+    case 'server':
+      return [
+        {
+          path: 'server.mjs',
+          language: 'JavaScript',
+          code: [
+            "import http from 'node:http';",
+            "const port = Number(process.env.PORT || 3080);",
+            "const server = http.createServer((req, res) => {",
+            "  res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });",
+            `  res.end(JSON.stringify({ ok: true, service: '${safeName}', mode: 'offline-local' }));`,
+            "});",
+            "server.listen(port, '127.0.0.1');",
+            "",
+          ].join('\n'),
+        },
+      ];
+    case 'website':
+      return [
+        {
+          path: 'index.html',
+          language: 'HTML',
+          code: [
+            '<!doctype html>',
+            '<html lang="ar" dir="rtl">',
+            '<head><meta charset="utf-8" /><title>' + safeName + '</title></head>',
+            '<body><main><h1>' + safeName + '</h1><p>مشروع محلي مستقل بدون إنترنت.</p></main></body>',
+            '</html>',
+            '',
+          ].join('\n'),
+        },
+      ];
+    case 'script':
+    case 'program':
+    case 'app':
+      return [
+        {
+          path: 'main.py',
+          language: 'Python',
+          code: [
+            'def run():',
+            `    return {"status": "ok", "target": "${safeName}"}`,
+            '',
+            "if __name__ == '__main__':",
+            '    print(run())',
+            '',
+          ].join('\n'),
+        },
+      ];
+    case 'data':
+      return [
+        {
+          path: 'dataset_schema.sql',
+          language: 'SQL',
+          code: [
+            'CREATE TABLE IF NOT EXISTS records (',
+            '  id INTEGER PRIMARY KEY AUTOINCREMENT,',
+            '  label TEXT NOT NULL,',
+            '  metric_value REAL NOT NULL',
+            ');',
+            '',
+          ].join('\n'),
+        },
+      ];
+    case 'math':
+      return [
+        {
+          path: 'math_kernel.py',
+          language: 'Python',
+          code: [
+            'def linear_combination(x: float, scale: float, bias: float) -> float:',
+            '    return (x * scale) + bias',
+            '',
+          ].join('\n'),
+        },
+      ];
+    case 'assembly':
+      return [
+        {
+          path: 'entry.s',
+          language: 'ARM64 Assembly',
+          code: [
+            '.section .text',
+            '.global _start',
+            '_start:',
+            '  mov x0, #0',
+            '  ret',
+            '',
+          ].join('\n'),
+        },
+      ];
+    case 'project':
+    case 'code':
+    default:
+      return [
+        {
+          path: 'index.ts',
+          language: 'TypeScript',
+          code: `export const projectName = '${safeName}';\nexport const offlineMode = true;\n`,
+        },
+      ];
+  }
+}
+
+export function buildStandaloneTarget(
+  req: StandaloneBuildRequest,
+  guard: MemoryBudgetGuard = new MemoryBudgetGuard()
+): StandaloneBuildResult {
+  const startedAt = Date.now();
+  const safeName = sanitizeSegment(req.name || req.kind);
+  const rootDir = path.resolve(req.outputRootDir || path.join(process.cwd(), 'generated_targets'));
+  const targetDir = path.join(rootDir, `${req.kind}-${safeName}`);
+
+  let snap;
+  try {
+    snap = guard.assertWithinBudget('standalone_builder_start');
+  } catch (err) {
+    return {
+      status: 'FAIL_CLOSED',
+      rejectionCode: (err as { code?: string }).code ?? 'MEMORY_BUDGET_EXCEEDED',
+      generatedFiles: [],
+      reportSummary: [(err as Error).message],
+      rssBytes: guard.snapshot().rssBytes,
+    };
+  }
+
+  const requirements =
+    req.requirements && req.requirements.length > 0
+      ? req.requirements
+      : ['Offline local execution without cloud fallback', 'Strict memory and path boundaries'];
+
+  const materialsAndReferences =
+    req.materialsAndReferences && req.materialsAndReferences.length > 0
+      ? req.materialsAndReferences
+      : ['GENESIS-OMEGA offline runtime specification', 'Deterministic I/O & schema contract'];
+
+  const equations: EquationSpec[] =
+    req.equations && req.equations.length > 0
+      ? req.equations
+      : [
+          {
+            id: 'eq-budget-ratio',
+            title: 'Memory budget ratio check',
+            expression: 'used_mb / max_mb',
+            variables: { used_mb: 128, max_mb: 2048 },
+            result: evaluateDeterministicExpression('used_mb / max_mb', { used_mb: 128, max_mb: 2048 }),
+          },
+        ];
+
+  const algorithms: AlgorithmSpec[] =
+    req.algorithms && req.algorithms.length > 0
+      ? req.algorithms
+      : [
+          {
+            name: 'Deterministic Artifact Pipeline',
+            timeComplexity: 'O(n)',
+            spaceComplexity: 'O(n)',
+            deterministic: true,
+            stepsSummary: ['Validate budget and equations', 'Write artifacts atomically or roll back'],
+          },
+        ];
+
+  const artifacts = defaultStarterArtifacts(req.kind, safeName);
+  const companyReport = buildSoftwareCompanySystem(
+    {
+      projectName: safeName,
+      idea: req.idea,
+      requestedLanguages: req.languages.length > 0 ? req.languages : ['TypeScript', 'Python'],
+      requirements,
+      materialsAndReferences,
+      equations,
+      algorithms,
+      artifacts,
+    },
+    { guard }
+  );
+
+  if (companyReport.status !== 'VERIFIED') {
+    return {
+      status: 'FAIL_CLOSED',
+      rejectionCode: companyReport.rejectionCode ?? 'VERIFICATION_FAILED',
+      generatedFiles: [],
+      reportSummary: companyReport.notes,
+      rssBytes: companyReport.rssBytes,
+    };
+  }
+
+  if (typeof req.maxDurationMs === 'number' && req.maxDurationMs > 0 && Date.now() - startedAt > req.maxDurationMs) {
+    return {
+      status: 'FAIL_CLOSED',
+      rejectionCode: 'EXECUTION_TIMEOUT',
+      generatedFiles: [],
+      reportSummary: ['Exceeded maxDurationMs before writing files.'],
+      rssBytes: guard.snapshot().rssBytes,
+    };
+  }
+
+  const stagingDir = path.join(rootDir, `.staging-${req.kind}-${safeName}-${Date.now()}`);
+  const writtenFiles: string[] = [];
+
+  try {
+    fs.mkdirSync(stagingDir, { recursive: true });
+    for (const art of artifacts) {
+      guard.assertPayloadSize(art.code, `write:${art.path}`);
+      const resolvedStaged = path.resolve(stagingDir, art.path);
+      if (!resolvedStaged.startsWith(path.resolve(stagingDir) + path.sep) && resolvedStaged !== path.resolve(stagingDir)) {
+        throw new Error(`Path escape blocked for ${art.path}`);
+      }
+      fs.mkdirSync(path.dirname(resolvedStaged), { recursive: true });
+      fs.writeFileSync(resolvedStaged, art.code, 'utf8');
+      writtenFiles.push(art.path);
+    }
+
+    fs.mkdirSync(path.dirname(targetDir), { recursive: true });
+    fs.rmSync(targetDir, { recursive: true, force: true });
+    fs.renameSync(stagingDir, targetDir);
+
+    return {
+      status: 'BUILT_AND_VERIFIED',
+      projectDir: targetDir,
+      generatedFiles: writtenFiles,
+      reportSummary: [
+        `Target "${req.kind}" built locally at ${targetDir} without internet/cloud calls.`,
+        ...companyReport.notes,
+      ],
+      rssBytes: guard.snapshot().rssBytes,
+    };
+  } catch (err) {
+    fs.rmSync(stagingDir, { recursive: true, force: true });
+    return {
+      status: 'FAIL_CLOSED',
+      rejectionCode: 'ATOMIC_WRITE_FAILED',
+      generatedFiles: [],
+      reportSummary: [(err as Error).message],
+      rssBytes: guard.snapshot().rssBytes,
+    };
+  }
+}
