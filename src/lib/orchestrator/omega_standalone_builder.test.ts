@@ -1174,3 +1174,25 @@ test('buildStandaloneTarget generates Common Lisp asd and main.lisp offline', ()
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Forth Makefile and main.fs offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-forth-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'forth-worker',
+        kind: 'program',
+        idea: 'Offline Forth stack-based embedded stub',
+        languages: ['Forth'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'forth_app', 'Makefile')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'forth_app', 'main.fs')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

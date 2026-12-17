@@ -1829,6 +1829,27 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('forth') || langs.has('fth') || langs.has('gforth')) {
+    artifacts.push({
+      path: 'forth_app/Makefile',
+      language: 'Makefile',
+      code: [
+        'run:',
+        '\tgforth main.fs -e bye',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'forth_app/main.fs',
+      language: 'Forth',
+      code: [
+        `\\ Offline local Forth stack-based runtime stub for ${safeName}`,
+        `." {""service"":""${safeName}"",""lang"":""forth"",""mode"":""offline""}" cr`,
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -1895,6 +1916,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 
