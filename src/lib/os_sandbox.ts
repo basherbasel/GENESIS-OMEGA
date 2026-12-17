@@ -4,10 +4,14 @@
  * Windows: a detached PowerShell supervisor assigns the child process to a
  * Job Object with KILL_ON_JOB_CLOSE, so descendants cannot outlive the sandbox.
  * Linux: the child is wrapped in bubblewrap (`bwrap`) with a read-only root,
- * a read-write bind limited to the workspace, and unshared network/PID/IPC/UTS
- * namespaces plus parent-death signalling and process-group termination.
+ * a read-write bind limited to the workspace, and unshared PID/IPC/UTS
+ * namespaces plus parent-death signalling and process-group termination;
+ * network is unshared by default (`isolated`) and shared only on explicit
+ * `host` mode for live-preview loopback reachability.
  * macOS: the child is wrapped in `sandbox-exec` with a default-deny Seatbelt
- * profile whose only writable file locations are the workspace and /dev/null.
+ * profile whose only writable file locations are the workspace and /dev/null,
+ * and which denies network operations in `isolated` mode unless `host` is
+ * explicitly requested. Windows Job Objects do not isolate the network.
  *
  * Failures are explicit `SANDBOX_UNAVAILABLE` errors; a startup isolation probe
  * runs before every POSIX launch so a missing or broken wrapper fails closed
@@ -141,11 +145,11 @@ function resolveNetworkMode(network: SandboxNetworkMode | undefined): SandboxNet
  * re-bound read-write at the same absolute path, `/tmp` gets a private tmpfs,
  * and PID/IPC/UTS namespaces are unshared. `network: 'isolated'` (the default)
  * additionally adds `--unshare-net`; `network: 'host'` keeps the host network
- * namespace so live-preview servers stay reachable from host loopback. Network
- * isolation is currently enforced on Linux only — the macOS Seatbelt profile
- * still allows network access. `--die-with-parent` and `--new-session` stop
- * descendants outliving the wrapper or injecting terminal input. The trailing
- * `--` keeps executable arguments out of bwrap's parser.
+ * namespace so live-preview servers stay reachable from host loopback. The
+ * same mode is enforced on macOS through `buildSeatbeltProfile`; Windows Job
+ * Objects do not isolate the network. `--die-with-parent` and `--new-session`
+ * stop descendants outliving the wrapper or injecting terminal input. The
+ * trailing `--` keeps executable arguments out of bwrap's parser.
  */
 export function buildBubblewrapArgs(
   workspaceDir: string,
@@ -193,9 +197,16 @@ function escapeSeatbeltString(value: string): string {
  * The only writable locations are the resolved workspace subtree and
  * `/dev/null`; host reads/process execution are allowed so local toolchains can
  * run, while file writes outside the workspace are denied by the kernel.
+ * `options.network` defaults to `'isolated'`, which emits `(deny network*)`;
+ * only an explicit `'host'` mode adds `(allow network*)` for live-preview
+ * loopback reachability. Invalid modes fail closed before a profile is built.
  */
-export function buildSeatbeltProfile(workspaceDir: string): string {
+export function buildSeatbeltProfile(
+  workspaceDir: string,
+  options: { network?: SandboxNetworkMode } = {},
+): string {
   const workspace = resolveSandboxWorkspace(workspaceDir);
+  const network = resolveNetworkMode(options.network);
   const escaped = escapeSeatbeltString(workspace);
   return [
     '(version 1)',
@@ -204,7 +215,7 @@ export function buildSeatbeltProfile(workspaceDir: string): string {
     '(allow signal (target self))',
     '(allow sysctl-read)',
     '(allow mach-lookup)',
-    '(allow network*)',
+    network === 'host' ? '(allow network*)' : '(deny network*)',
     '(allow file-read*)',
     `(allow file-write* (subpath "${escaped}") (literal "${escaped}") (literal "/dev/null"))`,
   ].join('\n');
@@ -355,7 +366,7 @@ async function spawnPosixIsolated(
     } else {
       command = '/usr/bin/sandbox-exec';
       const profileFile = path.join(tempDir, 'seatbelt.sb');
-      fs.writeFileSync(profileFile, buildSeatbeltProfile(realCwd), 'utf-8');
+      fs.writeFileSync(profileFile, buildSeatbeltProfile(realCwd, options), 'utf-8');
       const probe = spawnSync(command, ['-f', profileFile, process.execPath, '-e', '0'], {
         cwd: realCwd,
         encoding: 'utf8',
@@ -428,10 +439,11 @@ async function spawnPosixIsolated(
  * (after a real startup probe) and the returned supervisor handle kills the
  * entire process group/tree.
  *
- * `options.network` defaults to `'isolated'` and currently only affects Linux
- * `bwrap` (`--unshare-net`); the macOS Seatbelt profile still allows network
- * access regardless of this value, and Windows Job Objects do not isolate the
- * network at all. Invalid values fail closed before any spawn.
+ * `options.network` defaults to `'isolated'`. On POSIX, `isolated` denies
+ * network access (`bwrap --unshare-net` and Seatbelt `(deny network*)`) while
+ * `host` explicitly shares the host network for live-preview loopback; Windows
+ * Job Objects do not isolate the network at all. Invalid values fail closed
+ * before any spawn.
  */
 export async function spawnIsolated(
   exe: string,

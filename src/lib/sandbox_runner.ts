@@ -121,8 +121,9 @@ export async function startSandboxProcess(
   const baseUrl = `http://127.0.0.1:${port}`;
 
   // No unisolated path: spawnIsolated fails closed with SANDBOX_UNAVAILABLE.
-  // Live preview must stay reachable on host loopback, so bwrap runs in host
-  // network mode; filesystem/PID/IPC/UTS confinement is still enforced.
+  // Live preview must stay reachable on host loopback, so Linux bwrap and
+  // macOS Seatbelt both run in explicit host network mode; filesystem and
+  // PID/IPC/UTS confinement is still enforced.
   const isolated = await spawnIsolated(spec.cmd, spec.args, resolvedRoot, buildSandboxEnv(port), {
     network: 'host',
   });

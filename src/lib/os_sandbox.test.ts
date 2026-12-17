@@ -131,13 +131,15 @@ test('workspace builders reject empty paths and filesystem roots with SANDBOX_UN
   assert.throws(() => buildSeatbeltProfile(''), isUnavailable);
 });
 
-test('Seatbelt profile is default-deny and limits writes to workspace and /dev/null', () => {
+test('Seatbelt profile is default-deny, limits writes and toggles network by mode', () => {
   const workspace = path.join(os.tmpdir(), 'omega-sb "quoted" \\ dir');
   const profile = buildSeatbeltProfile(workspace);
   const lines = profile.split('\n');
 
   assert.equal(lines[0], '(version 1)');
   assert.ok(lines.includes('(deny default)'));
+  assert.ok(lines.includes('(deny network*)'), 'default isolated mode must deny network');
+  assert.ok(!lines.includes('(allow network*)'), 'isolated mode must not allow network');
   const writeLines = lines.filter((line) => line.includes('file-write'));
   assert.equal(writeLines.length, 1);
 
@@ -146,6 +148,19 @@ test('Seatbelt profile is default-deny and limits writes to workspace and /dev/n
   assert.ok(writeLines[0].includes(`(literal "${escapedWorkspace}")`));
   assert.ok(writeLines[0].includes('(literal "/dev/null")'));
   assert.ok(!writeLines[0].includes('(subpath "/")'));
+
+  const hostLines = buildSeatbeltProfile(workspace, { network: 'host' }).split('\n');
+  assert.ok(hostLines.includes('(allow network*)'), 'explicit host mode must allow network');
+  assert.ok(!hostLines.includes('(deny network*)'), 'host mode must not keep the isolated deny rule');
+  assert.equal(hostLines.filter((line) => line.includes('file-write')).length, 1);
+  assert.ok(buildSeatbeltProfile(workspace, { network: 'isolated' }).includes('(deny network*)'));
+
+  const isUnavailable = (err: unknown) =>
+    err instanceof SandboxUnavailableError && err.code === 'SANDBOX_UNAVAILABLE';
+  assert.throws(
+    () => buildSeatbeltProfile(workspace, { network: 'bogus' as never }),
+    isUnavailable,
+  );
 });
 
 test('spawnIsolated fails closed with SANDBOX_UNAVAILABLE when isolation cannot start', { skip: process.platform === 'win32' }, async () => {
@@ -321,10 +336,14 @@ test('macOS sandbox-exec confines writes, captures output and kills the process 
   const outsideFile = path.join(root, 'outside.txt');
   fs.mkdirSync(workspace, { recursive: true });
   const script =
-    "const fs=require('fs'),path=require('path');" +
+    "const fs=require('fs'),path=require('path'),net=require('net');" +
+    "(async()=>{" +
     "fs.writeFileSync(path.join(process.cwd(),'inside.txt'),'ok');" +
     `let outside='unexpected';try{fs.writeFileSync(${JSON.stringify(outsideFile)},'escape');}catch(e){outside=e.code||'DENIED';}` +
-    "console.log('seatbelt-ok '+outside);setInterval(()=>{},1000);";
+    "const netResult=await new Promise((resolve)=>{const srv=net.createServer();srv.once('error',(e)=>resolve(e.code||'DENIED'));srv.listen(0,'127.0.0.1',()=>srv.close(()=>resolve('ALLOWED')));});" +
+    "console.log('seatbelt-ok '+outside+' net='+netResult);" +
+    "setInterval(()=>{},1000);" +
+    "})().catch((e)=>{console.error(e);process.exit(1);});";
   let isolated: Awaited<ReturnType<typeof spawnIsolated>> | null = null;
   try {
     try {
@@ -336,7 +355,11 @@ test('macOS sandbox-exec confines writes, captures output and kills the process 
     }
     const output = await waitForFileText(isolated.stdoutFile, 'seatbelt-ok');
     assert.match(output, /seatbelt-ok/);
-    assert.match(output, /EACCES|EPERM|DENIED/);
+    const result = /seatbelt-ok (\S+) net=(\S+)/.exec(output);
+    assert.ok(result, output);
+    assert.match(result[1], /EACCES|EPERM|DENIED/);
+    assert.match(result[2], /^[A-Z_]+$/);
+    assert.notEqual(result[2], 'ALLOWED', 'isolated macOS sandbox must deny network binds');
     assert.equal(fs.existsSync(outsideFile), false, 'write escaped the workspace');
     assert.equal(fs.readFileSync(path.join(workspace, 'inside.txt'), 'utf-8'), 'ok');
 
