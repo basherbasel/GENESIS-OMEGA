@@ -690,3 +690,25 @@ test('buildStandaloneTarget generates Ada GPR project and src/main.adb offline',
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Odin ols.json and main.odin offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-odin-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'odin-worker',
+        kind: 'program',
+        idea: 'Offline Odin low-level systems stub',
+        languages: ['Odin'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'odin_app', 'ols.json')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'odin_app', 'main.odin')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
