@@ -425,3 +425,25 @@ test('buildStandaloneTarget generates PowerShell run.ps1 offline', () => {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Julia Project.toml and main.jl offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-julia-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'julia-worker',
+        kind: 'program',
+        idea: 'Offline Julia scientific stub',
+        languages: ['Julia'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'julia_app', 'Project.toml')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'julia_app', 'main.jl')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

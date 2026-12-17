@@ -678,6 +678,28 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('julia') || langs.has('jl')) {
+    const pkgName = safeName.replace(/[^a-zA-Z0-9_]/g, '');
+    artifacts.push({
+      path: 'julia_app/Project.toml',
+      language: 'Julia',
+      code: [
+        `name = "${pkgName || 'OmegaApp'}"`,
+        'version = "0.1.0"',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'julia_app/main.jl',
+      language: 'Julia',
+      code: [
+        `service = "${safeName}"`,
+        'println("{\\"service\\":\\"$service\\",\\"lang\\":\\"julia\\",\\"mode\\":\\"offline\\"}")',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -744,6 +766,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 

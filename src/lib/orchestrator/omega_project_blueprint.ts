@@ -79,6 +79,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => ['powershell', 'ps1', 'pwsh'].includes(l.toLowerCase()))) {
     plannedOutputs.push('powershell_app/run.ps1');
   }
+  if (langs.some((l) => ['julia', 'jl'].includes(l.toLowerCase()))) {
+    plannedOutputs.push('julia_app/Project.toml', 'julia_app/main.jl');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -99,6 +102,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 
