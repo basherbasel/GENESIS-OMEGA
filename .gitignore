@@ -29,3 +29,5 @@ piper_models/
 *.onnx
 backups/
 !.env.example
+
+generated_targets/
