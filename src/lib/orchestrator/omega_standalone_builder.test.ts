@@ -513,3 +513,26 @@ test('buildStandaloneTarget generates Perl cpanfile and main.pl offline', () => 
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates OCaml dune project and main.ml offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-ocaml-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'ocaml-worker',
+        kind: 'program',
+        idea: 'Offline OCaml typed systems stub',
+        languages: ['OCaml'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'ocaml_app', 'dune-project')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'ocaml_app', 'dune')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'ocaml_app', 'main.ml')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

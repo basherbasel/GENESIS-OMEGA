@@ -777,6 +777,37 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('ocaml') || langs.has('ml')) {
+    const pkgName = safeName.replace(/[^a-z0-9_]/gi, '_').toLowerCase();
+    artifacts.push({
+      path: 'ocaml_app/dune-project',
+      language: 'OCaml',
+      code: [
+        '(lang dune 3.11)',
+        `(name ${pkgName || 'omega_app'})`,
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'ocaml_app/dune',
+      language: 'OCaml',
+      code: [
+        '(executable',
+        ' (name main))',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'ocaml_app/main.ml',
+      language: 'OCaml',
+      code: [
+        `let service = "${safeName}"`,
+        'let () = Printf.printf "{\\"service\\":\\"%s\\",\\"lang\\":\\"ocaml\\",\\"mode\\":\\"offline\\"}\\n" service',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -843,6 +874,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 
