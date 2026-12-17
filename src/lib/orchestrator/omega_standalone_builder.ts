@@ -664,6 +664,20 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('powershell') || langs.has('ps1') || langs.has('pwsh')) {
+    artifacts.push({
+      path: 'powershell_app/run.ps1',
+      language: 'PowerShell',
+      code: [
+        '$ErrorActionPreference = "Stop"',
+        `$service = "${safeName}"`,
+        '$payload = @{ service = $service; lang = "powershell"; mode = "offline" } | ConvertTo-Json -Compress',
+        'Write-Output $payload',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -730,6 +744,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 
