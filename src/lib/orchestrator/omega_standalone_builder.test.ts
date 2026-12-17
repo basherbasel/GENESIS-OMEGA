@@ -646,3 +646,25 @@ test('buildStandaloneTarget generates D dub.json and source/app.d offline', () =
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Gleam gleam.toml and src/main.gleam offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-gleam-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'gleam-worker',
+        kind: 'program',
+        idea: 'Offline Gleam BEAM stub',
+        languages: ['Gleam'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'gleam_app', 'gleam.toml')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'gleam_app', 'src', 'main.gleam')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

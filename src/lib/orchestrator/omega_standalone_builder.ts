@@ -980,6 +980,36 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('gleam')) {
+    const pkgName = safeName.replace(/[^a-z0-9_]/gi, '_').toLowerCase();
+    artifacts.push({
+      path: 'gleam_app/gleam.toml',
+      language: 'Gleam',
+      code: [
+        `name = "${pkgName || 'omega_app'}"`,
+        'version = "0.1.0"',
+        'description = "Offline local Gleam runtime stub"',
+        '',
+        '[dependencies]',
+        'gleam_stdlib = ">= 0.34.0 and < 2.0.0"',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'gleam_app/src/main.gleam',
+      language: 'Gleam',
+      code: [
+        'import gleam/io',
+        '',
+        'pub fn main() {',
+        `  let service = "${safeName}"`,
+        '  io.println("{\\"service\\":\\"" <> service <> "\\",\\"lang\\":\\"gleam\\",\\"mode\\":\\"offline\\"}")',
+        '}',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -1046,6 +1076,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 
