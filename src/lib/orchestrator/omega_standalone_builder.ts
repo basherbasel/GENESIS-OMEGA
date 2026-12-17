@@ -700,6 +700,35 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('nim')) {
+    const pkgName = safeName.replace(/[^a-zA-Z0-9_]/g, '_').toLowerCase();
+    artifacts.push({
+      path: 'nim_app/nim_app.nimble',
+      language: 'Nim',
+      code: [
+        `# Package: ${pkgName || 'omega_app'}`,
+        'version       = "0.1.0"',
+        'author        = "GENESIS-OMEGA"',
+        'description   = "Offline local Nim runtime stub"',
+        'license       = "MIT"',
+        'srcDir        = "src"',
+        'bin           = @["main"]',
+        '',
+        'requires "nim >= 2.0.0"',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'nim_app/src/main.nim',
+      language: 'Nim',
+      code: [
+        `let service = "${safeName}"`,
+        'echo "{\\"service\\":\\"" & service & "\\",\\"lang\\":\\"nim\\",\\"mode\\":\\"offline\\"}"',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -766,6 +795,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 

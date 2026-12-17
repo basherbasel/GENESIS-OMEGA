@@ -447,3 +447,25 @@ test('buildStandaloneTarget generates Julia Project.toml and main.jl offline', (
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Nim nimble file and src/main.nim offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-nim-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'nim-worker',
+        kind: 'program',
+        idea: 'Offline Nim systems stub',
+        languages: ['Nim'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'nim_app', 'nim_app.nimble')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'nim_app', 'src', 'main.nim')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
