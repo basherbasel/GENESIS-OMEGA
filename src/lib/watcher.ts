@@ -1,9 +1,11 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { isSafeRelativePath, sha256Hex } from './security';
 
 const FORBIDDEN_SYSTEM_PREFIXES = [
   '/etc',
+  '/private/etc',
   '/proc',
   '/sys',
   '/dev',
@@ -12,6 +14,7 @@ const FORBIDDEN_SYSTEM_PREFIXES = [
   '/usr',
   '/root',
   '/var',
+  '/private/var',
   '/boot',
   '/lib',
 ];
@@ -35,6 +38,27 @@ function isForbiddenSystemPath(target: string): boolean {
     const rootKey = process.platform === 'win32' ? root.toLowerCase() : root;
     return key === rootKey || key.startsWith(rootKey + path.sep);
   });
+}
+
+/**
+ * macOS exposes os.tmpdir() under `/var/folders/...` (canonical `/private/var/...`),
+ * which sits below the forbidden `/var` system prefix. Allow only the canonical OS
+ * temp subtree; symlink targets are still checked by `isForbiddenSystemPath`.
+ */
+function isWithinOsTemp(target: string): boolean {
+  const normalize = (value: string) =>
+    process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value);
+  const resolved = normalize(target);
+  const roots = new Set<string>([normalize(os.tmpdir())]);
+  try {
+    roots.add(normalize(fs.realpathSync(os.tmpdir())));
+  } catch {
+    // Fall back to the raw temp path if realpath cannot be resolved.
+  }
+  for (const root of roots) {
+    if (resolved === root || resolved.startsWith(root + path.sep)) return true;
+  }
+  return false;
 }
 
 export interface WatchedDirectoryInspection {
@@ -62,7 +86,7 @@ export function resolveSafeWatchPath(rawPath: string, workspaceRoot: string): { 
     return { valid: false, resolved: '', error: 'لا يمكن مراقبة جذر النظام مباشرة.' };
   }
 
-  if (isForbiddenSystemPath(candidate)) {
+  if (isForbiddenSystemPath(candidate) && !isWithinOsTemp(candidate)) {
     return { valid: false, resolved: '', error: 'المسار محظور أمنياً (مجلد نظام أو ملف تعريف مستخدم).' };
   }
 
@@ -71,7 +95,7 @@ export function resolveSafeWatchPath(rawPath: string, workspaceRoot: string): { 
   }
 
   const real = fs.realpathSync(candidate);
-  if (isForbiddenSystemPath(real)) {
+  if (isForbiddenSystemPath(real) && !isWithinOsTemp(real)) {
     return { valid: false, resolved: '', error: 'المسار الحقيقي محظور أمنياً (مجلد نظام أو ملف تعريف مستخدم).' };
   }
 

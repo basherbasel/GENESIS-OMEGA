@@ -1040,16 +1040,19 @@ export async function runDeterministicVerification(
       } else if (outcome.spawnErrorCode) {
         result.errorCode = 'VERIFICATION_TOOL_MISSING';
         result.errorDetail = `${spawnSpec!.command}: ${outcome.spawnErrorMessage || outcome.spawnErrorCode}`;
-      } else if (outcome.exitCode !== 0) {
+      } else if (outcome.exitCode !== 0 && !(step.id === 'python_tests' && outcome.exitCode === 5)) {
         result.errorCode = step.failureCode;
         result.errorDetail = `${step.title} exited with code ${String(outcome.exitCode)}`;
       } else if (step.id === 'python_tests') {
         const combined = `${outcome.stdout}\n${outcome.stderr}`;
         const match = /Ran\s+(\d+)\s+tests?\s+in\s+/i.exec(combined);
         const ran = match ? Number(match[1]) : 0;
-        if (!match || !Number.isFinite(ran) || ran <= 0) {
+        if (outcome.exitCode === 5 || !match || !Number.isFinite(ran) || ran <= 0) {
           result.errorCode = 'NO_TESTS_RAN';
-          result.errorDetail = 'unittest discover exited 0 but reported zero executed tests';
+          result.errorDetail =
+            outcome.exitCode === 5
+              ? 'unittest discover exited 5 (no tests ran)'
+              : 'unittest discover exited 0 but reported zero executed tests';
         } else {
           result.passed = true;
         }

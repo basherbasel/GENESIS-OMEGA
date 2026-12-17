@@ -147,8 +147,13 @@ test('heal breaker halts on identical error signatures and process watchdog kill
   await new Promise((resolve) => setTimeout(resolve, 120));
   const killed = await killProcessTree(child.pid || 0);
   assert.equal(killed.killed, true);
-  if (child.exitCode === null) await Promise.race([once(child, 'exit'), new Promise((resolve) => setTimeout(resolve, 5_000))]);
-  assert.notEqual(child.exitCode, null);
+  if (child.exitCode === null && child.signalCode === null) {
+    await Promise.race([once(child, 'exit'), new Promise((resolve) => setTimeout(resolve, 5_000))]);
+  }
+  assert.ok(
+    child.exitCode !== null || child.signalCode !== null,
+    'child process was not observed exiting after killProcessTree',
+  );
 });
 
 test('workspace cleaner removes only old owned temporary directories', () => {

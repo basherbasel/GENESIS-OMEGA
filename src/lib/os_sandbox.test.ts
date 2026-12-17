@@ -261,7 +261,10 @@ test('Linux bwrap confines writes, captures output and kills the process group',
   }
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-bwrap-test-'));
   const workspace = path.join(root, 'workspace');
-  const outsideFile = path.join(root, 'outside.txt');
+  // bwrap mounts a private tmpfs over /tmp, so a sibling path under
+  // os.tmpdir() is not a host escape; target a read-only host path instead.
+  const outsideDir = fs.existsSync('/var/tmp') ? '/var/tmp' : os.homedir();
+  const outsideFile = path.join(outsideDir, `omega-bwrap-escape-${process.pid}-${Date.now()}.txt`);
   fs.mkdirSync(workspace, { recursive: true });
   const script =
     "const fs=require('fs'),path=require('path');" +
@@ -296,6 +299,7 @@ test('Linux bwrap confines writes, captures output and kills the process group',
     }
     assert.equal(dead, true, 'bwrap process group survived kill');
   } finally {
+    fs.rmSync(outsideFile, { force: true });
     if (isolated) {
       try {
         isolated.supervisor.kill('SIGKILL');

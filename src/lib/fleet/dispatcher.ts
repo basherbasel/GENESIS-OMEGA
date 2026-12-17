@@ -378,7 +378,8 @@ function withTimeout(
     timeoutFired = true;
     controller.abort(new Error('FLEET_STAGE_TIMEOUT'));
   }, timeoutMs);
-  timer.unref?.();
+  // Keep the deadline timer ref'd while a stage is in flight so parent tests
+  // cannot drain the event loop before the timeout is observed and classified.
   const onAbort = () => controller.abort(signal?.reason);
   if (signal) {
     if (signal.aborted) controller.abort(signal.reason);
