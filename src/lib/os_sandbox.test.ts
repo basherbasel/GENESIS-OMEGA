@@ -6,7 +6,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   assertSandboxAvailable,
+  attachProcessIsolation,
   attachWindowsJob,
+  buildBubblewrapArgs,
+  buildSeatbeltProfile,
   describeSandboxStatus,
   detectSandbox,
   SandboxUnavailableError,
@@ -19,11 +22,22 @@ test('supervisor status codes are translated into actionable diagnostics', () =>
   assert.match(describeSandboxStatus('RESUME_THREAD_FAILED:5'), /استئناف/);
 });
 
-test('detection reports the supervisor but never claims a working containment blindly', () => {
+test('detection reports the platform isolation kind or fails closed when missing', () => {
   const detection = detectSandbox();
   if (process.platform === 'win32') {
     assert.equal(detection.kind, 'windows-job-object');
     assert.doesNotThrow(() => assertSandboxAvailable());
+    return;
+  }
+  const expected = process.platform === 'linux' ? 'bubblewrap' : process.platform === 'darwin' ? 'sandbox-exec' : null;
+  if (detection.kind) {
+    assert.equal(detection.kind, expected);
+    assert.doesNotThrow(() => assertSandboxAvailable());
+  } else if (expected !== null) {
+    assert.throws(
+      () => assertSandboxAvailable(),
+      (err: unknown) => err instanceof SandboxUnavailableError && err.code === 'SANDBOX_UNAVAILABLE',
+    );
   } else {
     assert.equal(detection.kind, null);
     assert.throws(
@@ -32,6 +46,105 @@ test('detection reports the supervisor but never claims a working containment bl
     );
   }
 });
+
+test('attachProcessIsolation fails closed on POSIX and directs callers to spawnIsolated', { skip: process.platform === 'win32' }, async () => {
+  await assert.rejects(
+    attachProcessIsolation(process.pid),
+    (err: unknown) =>
+      err instanceof SandboxUnavailableError &&
+      err.code === 'SANDBOX_UNAVAILABLE' &&
+      /spawnIsolated/.test(err.message),
+  );
+});
+
+test('bubblewrap args confine writes to the workspace and unshare namespaces', () => {
+  const workspace = path.resolve(os.tmpdir(), 'omega-bwrap-ws test');
+  const exe = '/usr/bin/node';
+  const args = buildBubblewrapArgs(workspace, exe, ['-e', 'console.log(1)', '; rm -rf /']);
+
+  const roIdx = args.indexOf('--ro-bind');
+  assert.ok(roIdx >= 0, 'must expose host runtime read-only');
+  assert.equal(args[roIdx + 1], '/');
+  assert.equal(args[roIdx + 2], '/');
+
+  const bindIdx = args.indexOf('--bind');
+  assert.ok(bindIdx > roIdx, 'workspace bind must come after the read-only root');
+  assert.equal(args[bindIdx + 1], workspace);
+  assert.equal(args[bindIdx + 2], workspace);
+
+  const chdirIdx = args.indexOf('--chdir');
+  assert.equal(args[chdirIdx + 1], workspace);
+  assert.ok(args.includes('--unshare-net'));
+  assert.ok(args.includes('--unshare-pid'));
+  assert.ok(args.includes('--new-session'));
+  assert.ok(args.includes('--die-with-parent'));
+  const tmpfsIdx = args.indexOf('--tmpfs');
+  assert.ok(tmpfsIdx >= 0, 'must mount a private /tmp');
+  assert.equal(args[tmpfsIdx + 1], '/tmp');
+  assert.ok(bindIdx > tmpfsIdx, 'workspace bind must come after the private /tmp tmpfs');
+
+  const sep = args.indexOf('--');
+  assert.ok(sep > bindIdx);
+  assert.deepEqual(args.slice(sep + 1), [exe, '-e', 'console.log(1)', '; rm -rf /']);
+});
+
+test('workspace builders reject empty paths and filesystem roots with SANDBOX_UNAVAILABLE', () => {
+  const root = path.parse(path.resolve(process.cwd())).root;
+  const isUnavailable = (err: unknown) =>
+    err instanceof SandboxUnavailableError && err.code === 'SANDBOX_UNAVAILABLE';
+
+  assert.throws(() => buildBubblewrapArgs(root, '/bin/true', []), isUnavailable);
+  assert.throws(() => buildBubblewrapArgs('   ', '/bin/true', []), isUnavailable);
+  assert.throws(() => buildBubblewrapArgs(os.tmpdir(), '', []), isUnavailable);
+  assert.throws(() => buildSeatbeltProfile(root), isUnavailable);
+  assert.throws(() => buildSeatbeltProfile(''), isUnavailable);
+});
+
+test('Seatbelt profile is default-deny and limits writes to workspace and /dev/null', () => {
+  const workspace = path.join(os.tmpdir(), 'omega-sb "quoted" \\ dir');
+  const profile = buildSeatbeltProfile(workspace);
+  const lines = profile.split('\n');
+
+  assert.equal(lines[0], '(version 1)');
+  assert.ok(lines.includes('(deny default)'));
+  const writeLines = lines.filter((line) => line.includes('file-write'));
+  assert.equal(writeLines.length, 1);
+
+  const escapedWorkspace = workspace.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  assert.ok(writeLines[0].includes(`(subpath "${escapedWorkspace}")`));
+  assert.ok(writeLines[0].includes(`(literal "${escapedWorkspace}")`));
+  assert.ok(writeLines[0].includes('(literal "/dev/null")'));
+  assert.ok(!writeLines[0].includes('(subpath "/")'));
+});
+
+test('spawnIsolated fails closed with SANDBOX_UNAVAILABLE when isolation cannot start', { skip: process.platform === 'win32' }, async () => {
+  const root = path.parse(path.resolve(process.cwd())).root;
+  await assert.rejects(
+    spawnIsolated(process.execPath, ['-e', '0'], root, { ...process.env }),
+    (err: unknown) => err instanceof SandboxUnavailableError && err.code === 'SANDBOX_UNAVAILABLE',
+  );
+});
+
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function waitForFileText(file: string, needle: string): Promise<string> {
+  let output = '';
+  for (let i = 0; i < 60; i += 1) {
+    if (fs.existsSync(file)) {
+      output = fs.readFileSync(file, 'utf-8');
+      if (output.includes(needle)) break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return output;
+}
 
 test('a live process is either attached or rejected with SANDBOX_UNAVAILABLE — never silently unisolated', { skip: process.platform !== 'win32' }, async () => {
   const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], { stdio: 'ignore' });
@@ -52,15 +165,6 @@ test('a nonexistent pid fails closed with SANDBOX_UNAVAILABLE', { skip: process.
     (err: unknown) => err instanceof SandboxUnavailableError && err.code === 'SANDBOX_UNAVAILABLE',
   );
 });
-
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 test('killing the supervisor terminates grandchildren inside the Job Object', { skip: process.platform !== 'win32' }, async () => {
   const marker = path.join(os.tmpdir(), `omega-grandchild-${Date.now()}.pid`);
@@ -109,18 +213,108 @@ test('spawnIsolated launches a real child inside a Job Object and captures its o
   );
   try {
     assert.ok(isolated.pid > 0);
-    let output = '';
-    for (let i = 0; i < 40; i += 1) {
-      if (fs.existsSync(isolated.stdoutFile)) {
-        output = fs.readFileSync(isolated.stdoutFile, 'utf-8');
-        if (output.includes('isolated-ok')) break;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
+    const output = await waitForFileText(isolated.stdoutFile, 'isolated-ok');
     assert.match(output, /isolated-ok/);
   } finally {
     isolated.supervisor.kill('SIGKILL');
     await new Promise((resolve) => setTimeout(resolve, 200));
     fs.rmSync(isolated.tempDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
+  }
+});
+
+test('Linux bwrap confines writes, captures output and kills the process group', { skip: process.platform !== 'linux' || detectSandbox().kind !== 'bubblewrap' }, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-bwrap-test-'));
+  const workspace = path.join(root, 'workspace');
+  const outsideFile = path.join(root, 'outside.txt');
+  fs.mkdirSync(workspace, { recursive: true });
+  const script =
+    "const fs=require('fs'),path=require('path');" +
+    "fs.writeFileSync(path.join(process.cwd(),'inside.txt'),'ok');" +
+    `let outside='unexpected';try{fs.writeFileSync(${JSON.stringify(outsideFile)},'escape');}catch(e){outside=e.code||'DENIED';}` +
+    "console.log('bwrap-ok '+outside);setInterval(()=>{},1000);";
+  let isolated: Awaited<ReturnType<typeof spawnIsolated>> | null = null;
+  try {
+    try {
+      isolated = await spawnIsolated(process.execPath, ['-e', script], workspace, { ...process.env });
+    } catch (err) {
+      // A host that has bwrap installed but blocks user namespaces must fail closed.
+      assert.ok(err instanceof SandboxUnavailableError && err.code === 'SANDBOX_UNAVAILABLE');
+      return;
+    }
+    const output = await waitForFileText(isolated.stdoutFile, 'bwrap-ok');
+    assert.match(output, /bwrap-ok/);
+    assert.match(output, /EACCES|EPERM|EROFS|DENIED/);
+    assert.equal(fs.existsSync(outsideFile), false, 'write escaped the workspace');
+    assert.equal(fs.readFileSync(path.join(workspace, 'inside.txt'), 'utf-8'), 'ok');
+
+    const pid = isolated.pid;
+    isolated.supervisor.kill('SIGKILL');
+    let dead = false;
+    for (let i = 0; i < 40; i += 1) {
+      if (!pidAlive(pid)) {
+        dead = true;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.equal(dead, true, 'bwrap process group survived kill');
+  } finally {
+    if (isolated) {
+      try {
+        isolated.supervisor.kill('SIGKILL');
+      } catch {
+        // already exited
+      }
+      fs.rmSync(isolated.tempDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
+    }
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
+  }
+});
+
+test('macOS sandbox-exec confines writes, captures output and kills the process group', { skip: process.platform !== 'darwin' || detectSandbox().kind !== 'sandbox-exec' }, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-seatbelt-test-'));
+  const workspace = path.join(root, 'workspace');
+  const outsideFile = path.join(root, 'outside.txt');
+  fs.mkdirSync(workspace, { recursive: true });
+  const script =
+    "const fs=require('fs'),path=require('path');" +
+    "fs.writeFileSync(path.join(process.cwd(),'inside.txt'),'ok');" +
+    `let outside='unexpected';try{fs.writeFileSync(${JSON.stringify(outsideFile)},'escape');}catch(e){outside=e.code||'DENIED';}` +
+    "console.log('seatbelt-ok '+outside);setInterval(()=>{},1000);";
+  let isolated: Awaited<ReturnType<typeof spawnIsolated>> | null = null;
+  try {
+    try {
+      isolated = await spawnIsolated(process.execPath, ['-e', script], workspace, { ...process.env });
+    } catch (err) {
+      assert.ok(err instanceof SandboxUnavailableError && err.code === 'SANDBOX_UNAVAILABLE');
+      return;
+    }
+    const output = await waitForFileText(isolated.stdoutFile, 'seatbelt-ok');
+    assert.match(output, /seatbelt-ok/);
+    assert.match(output, /EACCES|EPERM|DENIED/);
+    assert.equal(fs.existsSync(outsideFile), false, 'write escaped the workspace');
+    assert.equal(fs.readFileSync(path.join(workspace, 'inside.txt'), 'utf-8'), 'ok');
+
+    const pid = isolated.pid;
+    isolated.supervisor.kill('SIGKILL');
+    let dead = false;
+    for (let i = 0; i < 40; i += 1) {
+      if (!pidAlive(pid)) {
+        dead = true;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.equal(dead, true, 'sandbox-exec process group survived kill');
+  } finally {
+    if (isolated) {
+      try {
+        isolated.supervisor.kill('SIGKILL');
+      } catch {
+        // already exited
+      }
+      fs.rmSync(isolated.tempDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
+    }
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
   }
 });
