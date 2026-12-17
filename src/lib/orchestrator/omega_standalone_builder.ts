@@ -949,6 +949,37 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('d') || langs.has('dlang')) {
+    const pkgName = safeName.replace(/[^a-z0-9_-]/gi, '-').toLowerCase();
+    artifacts.push({
+      path: 'd_app/dub.json',
+      language: 'D',
+      code: [
+        '{',
+        `  "name": "${pkgName || 'omega-app'}",`,
+        '  "description": "Offline local D runtime stub",',
+        '  "targetType": "executable",',
+        '  "sourcePaths": ["source"],',
+        '  "mainSourceFile": "source/app.d"',
+        '}',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'd_app/source/app.d',
+      language: 'D',
+      code: [
+        'import std.stdio;',
+        '',
+        'void main() {',
+        `    string service = "${safeName}";`,
+        '    writefln(`{"service":"%s","lang":"d","mode":"offline"}`, service);',
+        '}',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -1015,6 +1046,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 

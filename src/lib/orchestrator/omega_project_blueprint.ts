@@ -109,6 +109,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => ['groovy', 'gvy'].includes(l.toLowerCase()))) {
     plannedOutputs.push('groovy_app/build.gradle', 'groovy_app/src/main.groovy');
   }
+  if (langs.some((l) => ['d', 'dlang'].includes(l.toLowerCase()))) {
+    plannedOutputs.push('d_app/dub.json', 'd_app/source/app.d');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -129,6 +132,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 

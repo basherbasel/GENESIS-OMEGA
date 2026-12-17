@@ -624,3 +624,25 @@ test('buildStandaloneTarget generates Groovy build.gradle and src/main.groovy of
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates D dub.json and source/app.d offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-d-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'd-worker',
+        kind: 'program',
+        idea: 'Offline D systems stub',
+        languages: ['D'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'd_app', 'dub.json')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'd_app', 'source', 'app.d')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
