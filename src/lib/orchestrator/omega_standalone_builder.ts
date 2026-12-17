@@ -836,6 +836,30 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('erlang') || langs.has('erl')) {
+    artifacts.push({
+      path: 'erlang_app/rebar.config',
+      language: 'Erlang',
+      code: [
+        '{erl_opts, [debug_info]}.',
+        '{deps, []}.',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'erlang_app/src/main.erl',
+      language: 'Erlang',
+      code: [
+        '-module(main).',
+        '-export([run/0]).',
+        '',
+        'run() ->',
+        `    io:format("{\\"service\\":\\"` + safeName + `\\",\\"lang\\":\\"erlang\\",\\"mode\\":\\"offline\\"}\\n").`,
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -902,6 +926,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 

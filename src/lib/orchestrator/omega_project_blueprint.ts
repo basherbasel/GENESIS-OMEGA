@@ -97,6 +97,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => ['f#', 'fsharp', 'fs'].includes(l.toLowerCase()))) {
     plannedOutputs.push('fsharp_app/OmegaApp.fsproj', 'fsharp_app/Program.fs');
   }
+  if (langs.some((l) => ['erlang', 'erl'].includes(l.toLowerCase()))) {
+    plannedOutputs.push('erlang_app/rebar.config', 'erlang_app/src/main.erl');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -117,6 +120,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 
