@@ -729,6 +729,29 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('clojure') || langs.has('clj')) {
+    artifacts.push({
+      path: 'clojure_app/deps.edn',
+      language: 'Clojure',
+      code: [
+        '{:paths ["src"]',
+        ' :deps {}}',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'clojure_app/src/core.clj',
+      language: 'Clojure',
+      code: [
+        '(ns core)',
+        '',
+        '(defn -main [& _args]',
+        `  (println "{\\"service\\":\\"` + safeName + `\\",\\"lang\\":\\"clojure\\",\\"mode\\":\\"offline\\"}"))`,
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -795,6 +818,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 

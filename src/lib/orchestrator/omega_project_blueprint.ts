@@ -85,6 +85,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => l.toLowerCase() === 'nim')) {
     plannedOutputs.push('nim_app/nim_app.nimble', 'nim_app/src/main.nim');
   }
+  if (langs.some((l) => ['clojure', 'clj'].includes(l.toLowerCase()))) {
+    plannedOutputs.push('clojure_app/deps.edn', 'clojure_app/src/core.clj');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -105,6 +108,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 

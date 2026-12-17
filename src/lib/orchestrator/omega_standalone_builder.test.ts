@@ -469,3 +469,25 @@ test('buildStandaloneTarget generates Nim nimble file and src/main.nim offline',
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Clojure deps.edn and src/core.clj offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-clj-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'clj-worker',
+        kind: 'program',
+        idea: 'Offline Clojure functional stub',
+        languages: ['Clojure'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'clojure_app', 'deps.edn')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'clojure_app', 'src', 'core.clj')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
