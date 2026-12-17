@@ -1727,6 +1727,31 @@ export function buildArtifactsForTarget(
     });
   }
 
+  if (langs.has('pascal') || langs.has('pas') || langs.has('fpc') || langs.has('delphi')) {
+    artifacts.push({
+      path: 'pascal_app/Makefile',
+      language: 'Makefile',
+      code: [
+        'all: build',
+        '',
+        'build: main.pas',
+        '\tfpc main.pas -oomega-app',
+        '',
+      ].join('\n'),
+    });
+    artifacts.push({
+      path: 'pascal_app/main.pas',
+      language: 'Pascal',
+      code: [
+        'program OmegaApp;',
+        'begin',
+        `  WriteLn('{"service":"${safeName}","lang":"pascal","mode":"offline"}');`,
+        'end.',
+        '',
+      ].join('\n'),
+    });
+  }
+
   if (langs.has('c++') || langs.has('cpp')) {
     artifacts.push({
       path: 'native/core.cpp',
@@ -1793,6 +1818,7 @@ export function buildArtifactsForTarget(
 
   return artifacts;
 }
+
 
 
 

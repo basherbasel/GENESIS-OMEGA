@@ -187,6 +187,9 @@ export function createProjectBlueprint(input: {
   if (langs.some((l) => ['julia', 'jl'].includes(l.toLowerCase()))) {
     plannedOutputs.push('julia_app/Project.toml', 'julia_app/src/main.jl');
   }
+  if (langs.some((l) => ['pascal', 'pas', 'fpc', 'delphi'].includes(l.toLowerCase()))) {
+    plannedOutputs.push('pascal_app/Makefile', 'pascal_app/main.pas');
+  }
   if (langs.some((l) => l.toLowerCase() === 'rust')) {
     plannedOutputs.push('rust_core/src/main.rs');
   }
@@ -207,6 +210,7 @@ export function createProjectBlueprint(input: {
     plannedOutputs: Array.from(new Set(plannedOutputs)),
   };
 }
+
 
 
 

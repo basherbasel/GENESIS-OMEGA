@@ -1086,3 +1086,25 @@ test('buildStandaloneTarget generates V v.mod and main.v offline', () => {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('buildStandaloneTarget generates Pascal Makefile and main.pas offline', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-pascal-'));
+  try {
+    const built = buildStandaloneTarget(
+      {
+        name: 'pascal-worker',
+        kind: 'program',
+        idea: 'Offline Pascal structured programming stub',
+        languages: ['Pascal'],
+        outputRootDir: tmpRoot,
+      },
+      testGuard
+    );
+    assert.equal(built.status, 'BUILT_AND_VERIFIED');
+    assert.ok(built.projectDir);
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'pascal_app', 'Makefile')));
+    assert.ok(fs.existsSync(path.join(built.projectDir, 'pascal_app', 'main.pas')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
