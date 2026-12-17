@@ -1,6 +1,6 @@
 # نموذج تهديد العزل على مستوى نظام التشغيل
 
-الحالة: التنفيذ في `src/lib/os_sandbox.ts`. التحقق الآلي يشمل `npm test` محلياً على Windows، ومهمتي `verify` (Ubuntu) و`verify-macos-sandbox` (macOS) في GitHub Actions مع `OMEGA_REQUIRE_SANDBOX_E2E=1`. التشغيل `50185022149` (commit `e4f4fcc`) نجح بكامل خطوات المهمتين، وتشديد شبكة Seatbelt الحالي مغطّى باختبارات الملف الشخصي وe2e في نفس المهمتين قبل الدمج.
+الحالة: التنفيذ في `src/lib/os_sandbox.ts`. التحقق الآلي يشمل `npm test` محلياً على Windows، ومهمتي `verify` (Ubuntu) و`verify-macos-sandbox` (macOS) في GitHub Actions مع `OMEGA_REQUIRE_SANDBOX_E2E=1`. التشغيل `50187763868` (commit `2737dd7`) نجح بكامل خطوات المهمتين بعد تشديد شبكة Seatbelt، بما في ذلك اختبار e2e لمنع ربط loopback داخل العزل.
 
 ## نطاق العزل الحالي
 
@@ -53,7 +53,7 @@ Apple تعتبر `sandbox-exec` واجهة مهجورة وقد تزيلها في
 - Linux/macOS: `.github/workflows/ci.yml` يثبّت `bubblewrap` ويشغّل probe صريحاً، ويشغّل مهمة `macos-latest` probe لـ `sandbox-exec` واختبارات `os_sandbox.test.ts` و`omega.test.ts`. المهمتان تضبطان `OMEGA_REQUIRE_SANDBOX_E2E=1`.
 - `os_sandbox.test.ts` يؤكد توفر العزل ويفشل بدل التخطي الصامت عند `OMEGA_REQUIRE_SANDBOX_E2E=1`، ويتحقق من أن ملف Seatbelt الافتراضي يمنع الشبكة وأن `host` يسمحها، ويختبر e2e على macOS رفض ربط منفذ loopback داخل العزل.
 - `omega.test.ts` يشغّل المعاينة الحيّة عبر `sandbox_runner` ويتحقق من وصول المضيف إلى `/health`، ويفشل بدل التخطي الصامت عند `SANDBOX_UNAVAILABLE` في الوضع الصارم.
-- التشغيل `50185022149` (commit `e4f4fcc`) نجح بكامل خطوات `verify` و`verify-macos-sandbox`.
+- التشغيل `50187763868` (commit `2737dd7`) نجح بكامل خطوات `verify` و`verify-macos-sandbox` بعد تشديد شبكة Seatbelt.
 
 ## المخاطر المتبقية
 
