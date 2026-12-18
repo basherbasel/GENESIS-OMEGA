@@ -11,13 +11,13 @@ sh scripts/bootstrap.sh --pull-models    # يسحب النماذج صراحةً 
 npm install
 cp .env.example .env.local   # أضف GEMINI_API_KEY اختيارياً للتوليد السحابي
 npm run dev                  # http://127.0.0.1:3000
-npm test                     # 295 حالة: 291 ناجح + 4 POSIX متخطّاة على Windows
+npm test                     # 298 حالة: 294 ناجح + 4 POSIX متخطّاة على Windows
 npm run test:e2e             # 16 اختبار متصفح حقيقية (Playwright)
 npm run check                # lint + test + secrets + doctor
 ```
 
 - **ترخيص وحوكمة:** [MIT License](LICENSE) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md). `ai_pipeline.ts` منطقة محظورة التعديل؛ كل استنتاج محلي يمر عبر `local_synthesis.ts` → `llama-bridge.generate()`.
-- **عزل OS:** Windows Job Object لدورة حياة العملية فقط، وLinux `bwrap` وmacOS Seatbelt يمنعان الكتابة خارج مساحة العمل والشبكة افتراضياً (`isolated`)، مع `host` صريح للمعاينة الحية فقط؛ التفاصيل والقيود في [docs/sandbox-threat-model.md](docs/sandbox-threat-model.md) و[LIMITATIONS.md](LIMITATIONS.md).
+- **عزل OS:** Windows Job Object لدورة حياة العملية فقط، وLinux `bwrap` وmacOS Seatbelt يحصران القراءة في مسارات النظام/سلسلة الأدوات المنسّقة وworkspace ويمنعان الكتابة خارج مساحة العمل والشبكة افتراضياً (`isolated`)، مع `host` صريح للمعاينة الحية فقط؛ التفاصيل والقيود في [docs/sandbox-threat-model.md](docs/sandbox-threat-model.md) و[LIMITATIONS.md](LIMITATIONS.md).
 - **باني standalone offline:** 10 أنواع أهداف وأكثر من 45 قالب لغة/تقنية مع قوانين أساسية وحد ذاكرة صارم وواجهات CLI — انظر [Offline standalone builder & polyglot suite](#offline-standalone-builder--polyglot-suite-v61).
 - **مشروع v5 الحقيقي:** [Industrial Digital Twin](projects/industrial-digital-twin/README.md) — C++17 + Python + HMI بثلاث طبقات وبناء/اختبار فعلي على OS.
 - **بدون مفتاح Gemini:** يعمل الاستوديو بالكامل عبر النماذج المحلية (Ollama) والمسار الحتمي.
@@ -327,11 +327,11 @@ powershell -ExecutionPolicy Bypass -File scripts/omega_run.ps1 -Mode build  # ru
 powershell -ExecutionPolicy Bypass -File scripts/omega_run.ps1 -Mode full   # both
 ```
 
-Default output goes to the git-ignored `generated_targets/` directory. `omega_run.ps1` is a focused subset and does not replace `npm run check`. Limits (starter stubs, no per-language compilation in the builder, process-wide RSS guard, host-read caveats) are documented in [LIMITATIONS.md](LIMITATIONS.md) §12 and the archived notes in [docs/standalone-builder-ar.md](docs/standalone-builder-ar.md).
+Default output goes to the git-ignored `generated_targets/` directory. `omega_run.ps1` is a focused subset and does not replace `npm run check`. Limits (starter stubs, no per-language compilation in the builder, process-wide RSS guard, sandbox read-allowlist and host-network caveats) are documented in [LIMITATIONS.md](LIMITATIONS.md) §12 and the archived notes in [docs/standalone-builder-ar.md](docs/standalone-builder-ar.md).
 
 ## Verification & integrity policy
 
-- `npm test` runs **every** unit/integration test file under `src/lib/**/*.test.ts` (43 files, 295 cases: 291 pass + 4 POSIX sandbox cases skipped on Windows only, 0 fail; the 4 cases are enforced in Linux/macOS CI with `OMEGA_REQUIRE_SANDBOX_E2E=1`, covering real `bwrap`/`sandbox-exec` isolation, including real Python/C v6 verification, bounded closed-loop healing, abort/timeout semantics, plan DAG validation, observer isolation and symlink/junction rejection). Browser tests are separate: `npm run test:e2e` (16 cases, including the v5 bilingual RE lab, the v6 fleet panel and the v6 pipeline validation/panel flow). It is the
+- `npm test` runs **every** unit/integration test file under `src/lib/**/*.test.ts` (43 files, 298 cases: 294 pass + 4 POSIX sandbox cases skipped on Windows only, 0 fail; the 4 cases are enforced in Linux/macOS CI with `OMEGA_REQUIRE_SANDBOX_E2E=1`, covering real `bwrap`/`sandbox-exec` read/write confinement, `readOnlyPaths`, real Python/C v6 verification, memory-budgeted workspace file maps in closed-loop healing, abort/timeout semantics, plan DAG validation, observer isolation and symlink/junction rejection). Browser tests are separate: `npm run test:e2e` (16 cases, including the v5 bilingual RE lab, the v6 fleet panel and the v6 pipeline validation/panel flow). It is the
   canonical check; `npm run lint` / `npx tsc --noEmit` must also pass with zero errors.
 - Verification reports count **only tests the OS runner actually executed**. When no test
   suite exists in a generated project, the report says so explicitly instead of inventing
@@ -416,11 +416,16 @@ npm run test:auth
   `API_KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL`, `AUTH`, etc. are removed before
   spawning, so `GEMINI_API_KEY` never reaches user-authored code.
 - OS sandboxing is fail-closed (`SANDBOX_UNAVAILABLE` if unavailable): Windows uses a Job Object
-  for process-tree lifetime only (no file/network policy); Linux uses `bwrap` and macOS uses
-  `sandbox-exec` (Seatbelt) with writes confined to the workspace and `network: 'isolated'` as
-  the default. `network: 'host'` is used explicitly by `sandbox_runner` for live loopback
-  preview only; host filesystem reads remain allowed on POSIX and `sandbox-exec` is deprecated
-  by Apple — see [docs/sandbox-threat-model.md](docs/sandbox-threat-model.md).
+  for process-tree lifetime only (no file/network policy); Linux uses `bwrap` starting from an
+  empty tmpfs root with read-only binds limited to curated system/toolchain paths and selected
+  `/etc` loader/NSS/TLS/timezone entries, and macOS uses `sandbox-exec` (Seatbelt) with a single
+  `file-read*` rule limited to curated system/toolchain subpaths, curated `/private/etc` entries,
+  device nodes, the workspace and dynamically derived executable/`readOnlyPaths` roots (excluding
+  `/System/Volumes/Data` and user homes). Writes are confined to the workspace (and `/dev/null` on
+  macOS), and `network: 'isolated'` is the default. `network: 'host'` is used explicitly by
+  `sandbox_runner` for live loopback preview only. Allowed system/toolchain paths remain readable
+  and `sandbox-exec` is deprecated by Apple — see
+  [docs/sandbox-threat-model.md](docs/sandbox-threat-model.md).
 - Watch paths inside OS system roots (`C:\Windows`, `Program Files`, `/etc`, …) are rejected,
   and relative paths with drive qualifiers (`C:`) are refused by the path guard.
 

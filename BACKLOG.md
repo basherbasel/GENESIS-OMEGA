@@ -12,7 +12,8 @@
 | تشغيل كل النطاقات الـ24 | مؤجل | قرار «3 مشاريع لا 24»؛ ثلاثة قوالب تكفي | توسّع العمل إلى مستخدمين آخرين |
 | ربط llama-bridge بخط الإنتاج | ✅ منجز عبر `local_synthesis.ts` و`server.ts` دون تعديل `ai_pipeline.ts` | الجسر يعمل بفشل مغلق؛ الثابت يمنع لمس الملف القديم | — |
 | ~~عزل OS (Job Objects)~~ | ✅ منجز | `CREATE_BREAKAWAY_FROM_JOB` + `CREATE_SUSPENDED` + قتل الأحفاد | — |
-| ~~عزل OS على Linux/macOS~~ | ✅ منجز | `bwrap` على Linux و`sandbox-exec` (Seatbelt) على macOS مع `network: 'isolated'` افتراضي و`host` صريح للمعاينة الحية فقط، probe إقلاع و`SANDBOX_UNAVAILABLE` عند الغياب/الفشل، وتحقّق CI إلزامي عبر `OMEGA_REQUIRE_SANDBOX_E2E=1` (مع بقاء قراءة ملفات المضيف مسموحة و`sandbox-exec` مهجورة لدى Apple) | — |
+| ~~عزل OS على Linux/macOS~~ | ✅ منجز | `bwrap` على Linux و`sandbox-exec` (Seatbelt) على macOS مع `network: 'isolated'` افتراضي و`host` صريح للمعاينة الحية فقط، probe إقلاع و`SANDBOX_UNAVAILABLE` عند الغياب/الفشل، وتحقّق CI إلزامي عبر `OMEGA_REQUIRE_SANDBOX_E2E=1` (مع بقاء `sandbox-exec` مهجورة لدى Apple) | — |
+| ~~تحصين قراءة POSIX وميزانية خريطة ملفات v6~~ | ✅ منجز | Linux: جذر tmpfs فارغ بدل `--ro-bind / /` و`--ro-bind-try` لمسارات نظام/سلسلة أدوات منسّقة ومدخلات `/etc` محددة؛ macOS: قاعدة `file-read*` واحدة محصورة بلا `/System/Volumes/Data` أو `/Users`؛ `readOnlyPaths` مع رفض الجذر وتقليم التكرارات وجذور مشتقة من الملف التنفيذي و`node_modules`؛ `readWorkspaceFileMap` يفرض 512KiB/ملف و1MiB سياق و2GiB RSS في الشفاء المغلق. تحقق Linux محلي عبر WSL و5 حالات POSIX في CI، وتحقق macOS ينتظر CI | — |
 | ~~rate limit عام~~ | ✅ منجز | 120/دقيقة، تحقق فعلي 200/200/429 | — |
 | ~~منع 0.0.0.0 بدون مفتاح~~ | ✅ منجز | `INSECURE_BINDING` مع اختبار يفشل فعلياً | — |
 | وسم gemini-fallback | مؤجل | الاستدعاءات الحالية لم تُوسم بعد | قرار صريح بإعادة هيكلة مسارات Gemini |

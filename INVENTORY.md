@@ -1,13 +1,13 @@
 # INVENTORY — جرد الملفات والاختبارات
 
-هذا السجل مولّد من أوامر فعلية، لا من تقدير. آخر تحديث: 2026-12-18 (بعد دمج PR #1 والتحقق اللاحق).
+هذا السجل مولّد من أوامر فعلية، لا من تقدير. آخر تحديث: 2026-12-18 (بعد دمج PR #1، التحقق اللاحق، وتحصين قراءة POSIX وميزانية خريطة ملفات v6).
 
 ## طريقة الجرد
 
 ```
 git ls-files | Measure-Object -Line          → 192 ملفاً متتبعاً
 Get-ChildItem -Path src/lib -Recurse -Filter *.test.ts | Measure-Object → 43 ملف اختبار
-npm test                                     → 295 حالة: 291 ناجح / 0 فاشل / 4 متخطّاة على Windows
+npm test                                     → 298 حالة: 294 ناجح / 0 فاشل / 4 متخطّاة على Windows
 npm run test:e2e                             → 16 pass / 0 fail (Playwright chromium)
 npm run build                                → dist ناجح
 npm run check:secrets                        → SECRETS_OK findings=0 scanned=192
@@ -31,7 +31,7 @@ npm run doctor -- --ci                       → critical 4/4 + 5 متخطّاة
 | `e2e` | 1 | `studio.spec.ts` — 16 اختبار متصفح حقيقية عبر Playwright (منها مختبر v5 ثنائي اللغة، فرقة المتخصصين v6 مع توجيه حتمي وفشل مغلق، وخط أنابيب v6 الكامل مع تحقق مسبق بلا استدعاء نموذج). |
 | `public` | 2 | أصول المنصة الأصلية. |
 
-## سجل الاختبارات (43 ملفاً / 295 حالة)
+## سجل الاختبارات (43 ملفاً / 298 حالة)
 
 | الملف | عدد الحالات | ما يغطيه |
 |---|---|---|
@@ -63,8 +63,8 @@ npm run doctor -- --ci                       → critical 4/4 + 5 متخطّاة
 | `orchestrator/omega_full_pipeline.test.ts` | 1 | الأنبوب الكامل: مخطط → بناء باني standalone → تحقق مساحة العمل → `VERIFIED_END_TO_END` على هدف حقيقي. |
 | `orchestrator/omega_math_and_polyglot.test.ts` | 4 | تقييم معادلات حتمي آمن، فحص Assembly ساكن (أقسام/تعليمات ممنوعة)، مهندسو المسارات متعددة اللغات، ورفض المواصفة الناقصة. |
 | `orchestrator/omega_standalone_builder.test.ts` | 53 | بناء standalone offline لأهداف server/website/math/assembly/script مع تنظيف، رفض معادلة خاطئة دون كتابة، حارس مسار وتشغيل محلي آمن، و50 اختبار توليد قوالب لغات/امتدادات (Go, C#, Java, Rust, Haskell, Forth, Nix, VHDL ...). |
-| `orchestrator/v6_pipeline.test.ts` | 15 | تنسيق v6: تفكيك المخطط إلى تذاكر، توجيه حتمي إلى متخصص منفّذ، نسخ مساحة عمل معزولة وتمرير ملفات الهدف، تحقق OS حقيقي (`tsc` + `node:test` / Python `py_compile` + `unittest` / C17 فحص وترجمة وتشغيل)، اعتماد ذري أحادي ومتعدد الملفات مع عزل مراقبين راميين، إلغاء قبل التوزيع/قبل الاعتماد مع تراجع كامل، تحويل المهلة الكلية للتحقق إلى `VERIFICATION_TIMEOUT` وتراجع، تصنيف أخطاء التحقق (`NO_TESTS_RAN`/`VERIFICATION_TOOL_MISSING`/JSON/رفض symlink/اتساق مترجم C)، رفض DAG/مراحل الخطة غير الصالحة وروابط junction قبل استدعاء النموذج، تخطي التحقق وفشل مغلق عند فشل الموزّع، وشروط مسبقة وحراس مسار ومحلل أوامر اختبار صارم، وشفاء مغلق محدود يعيد التحقق ويعتمد الملفات المُصلحة أو يرفض ما خرج عن أهداف التذكرة. |
-| `os_sandbox.test.ts` | 14 (10 على Windows + 4 متخطّاة POSIX) | كشف العزل، فشل مغلق، `network: 'isolated'/'host'` ورفض القيم غير الصالحة، بناء وسائط bwrap وملف Seatbelt (منع الشبكة افتراضياً والسماح بها في host فقط)، Job Object وقتل الأحفاد والتقاط stdout، وe2e حقيقي على Linux (bwrap) وmacOS (sandbox-exec) في CI. |
+| `orchestrator/v6_pipeline.test.ts` | 17 | تنسيق v6: تفكيك المخطط إلى تذاكر، توجيه حتمي إلى متخصص منفّذ، نسخ مساحة عمل معزولة وتمرير ملفات الهدف، تحقق OS حقيقي (`tsc` + `node:test` / Python `py_compile` + `unittest` / C17 فحص وترجمة وتشغيل)، اعتماد ذري أحادي ومتعدد الملفات مع عزل مراقبين راميين، إلغاء قبل التوزيع/قبل الاعتماد مع تراجع كامل، تحويل المهلة الكلية للتحقق إلى `VERIFICATION_TIMEOUT` وتراجع، تصنيف أخطاء التحقق (`NO_TESTS_RAN`/`VERIFICATION_TOOL_MISSING`/JSON/رفض symlink/اتساق مترجم C)، رفض DAG/مراحل الخطة غير الصالحة وروابط junction قبل استدعاء النموذج، تخطي التحقق وفشل مغلق عند فشل الموزّع، وشروط مسبقة وحراس مسار ومحلل أوامر اختبار صارم، وشفاء مغلق محدود يعيد التحقق ويعتمد الملفات المُصلحة أو يرفض ما خرج عن أهداف التذكرة، وميزانية ذاكرة `readWorkspaceFileMap` للملف/السياق/RSS ورفض الشفاء بـ `PAYLOAD_LIMIT_EXCEEDED` مع الحفاظ على الخطأ الأصلي وتراجع كامل. |
+| `os_sandbox.test.ts` | 15 (11 على Windows + 4 متخطّاة POSIX) | كشف العزل، فشل مغلق، `network: 'isolated'/'host'` ورفض القيم غير الصالحة، بناء وسائط bwrap (جذر tmpfs فارغ، مسارات منسّقة، بلا `/` أو منزل أو `/etc` كاملة) وملف Seatbelt (قاعدة `file-read*` محصورة بلا `/System/Volumes/Data` أو `/Users`، منع الكتابة خارج workspace و`/dev/null`، منع الشبكة افتراضياً والسماح بها في host فقط)، `readOnlyPaths` مع رفض الجذر وتقليم التكرارات، Job Object وقتل الأحفاد والتقاط stdout، وe2e حقيقي على Linux (bwrap) وmacOS (sandbox-exec) لرفض قراءة/كتابة المضيف وإثبات قراءة `readOnlyPaths` فقط. |
 | `piper_tts.test.ts` | 6 | تخزين صوت SHA-256، prosody، اكتشاف النموذج، مسارات آمنة. |
 | `rate_limit.test.ts` | 3 | حد الطلبات، نوافذ مستقلة، رفض قيم باطلة. |
 | `re_lab/binary_inspector.test.ts` | 7 | رؤوس ELF/PE/Android/GPT/GGUF، إنتروبيا شانون، فك حزمة مع CRC-16، حارس المسار والروابط الرمزية، كاش SHA-256، تصنيف 7 أقسام و3 طبقات. |
@@ -83,7 +83,7 @@ npm run doctor -- --ci                       → critical 4/4 + 5 متخطّاة
 
 ```
 npm run lint         → tsc --noEmit
-npm test             → 295 حالة: 291 ناجح + 4 متخطّاة على Windows (POSIX)
+npm test             → 298 حالة: 294 ناجح + 4 متخطّاة على Windows (POSIX)
 npm run test:e2e     → 16/16 (Playwright)
 npm run build        → vite build ناجح
 npm run check:secrets→ SECRETS_OK findings=0 scanned=192
@@ -128,7 +128,7 @@ scripts/bootstrap.sh --create-brains  → ollama create omega-{architect,coder,h
 - `CONTRIBUTING.md` — خريطة معمارية، حظر تعديل `ai_pipeline.ts`، بوابة التحقق وقائمة PR.
 - `LICENSE` — MIT باسم بشار باسل المدلل (2026).
 - `ARCHITECTURE.md` — شجرة + سطر لكل وحدة + تدفق بيانات.
-- `docs/sandbox-threat-model.md` — نطاق عزل Windows/Linux/macOS وسياسة الشبكة والقيود المتبقية، مع تشغيل CI الأخضر `50187763868`.
+- `docs/sandbox-threat-model.md` — نطاق عزل Windows/Linux/macOS وقصر القراءة وسياسة الشبكة والقيود المتبقية، مع آخر تشغيل CI أخضر قبل تحصين القراءة `50187763868`، وتحقق Linux محلي عبر WSL، وانتظار تحقق macOS عبر CI بعد الدفع.
 - `docs/standalone-builder-ar.md` — أرشيف ملاحظات الباني المستقل.
 
 ## قاعدة التحديث

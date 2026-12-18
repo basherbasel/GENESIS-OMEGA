@@ -66,6 +66,7 @@ import {
 } from '../commercial/decomposer';
 import { isSafeRelativePath } from '../security';
 import { healProject, type HealingOutcome } from '../healer';
+import { MemoryBudgetError, MemoryBudgetGuard } from '../runtime/memory_guard';
 import { HealCycleBreaker } from '../runtime/resilience_guard';
 import type { ExecutionVerifySummary } from '../types';
 import {
@@ -833,10 +834,59 @@ function commitAcceptedFiles(
   }
 }
 
-/** Reads every regular file in a confined workspace into a relative-path map. */
-function readWorkspaceFileMap(rootDir: string): Record<string, string> {
+/**
+ * Reads every regular file in a confined workspace into a relative-path map.
+ *
+ * Enforces MemoryBudgetGuard limits incrementally: each file's declared size is
+ * checked before reading and the actual bytes are re-checked afterwards, and
+ * the cumulative payload is bounded by the context ceiling. Violations throw
+ * MemoryBudgetError (`PAYLOAD_LIMIT_EXCEEDED`, `CONTEXT_LIMIT_EXCEEDED` or
+ * `MEMORY_BUDGET_EXCEEDED`) so healing fails closed instead of materializing
+ * an unbounded workspace.
+ *
+ * Time O(files + bytes read up to the context ceiling); space O(map size)
+ * bounded by guard.maxContextBytes.
+ */
+export function readWorkspaceFileMap(
+  rootDir: string,
+  options: { guard?: MemoryBudgetGuard } = {},
+): Record<string, string> {
+  const guard = options.guard ?? new MemoryBudgetGuard();
   const realRoot = fs.realpathSync(rootDir);
   const files: Record<string, string> = {};
+  let totalBytes = 0;
+  let fileCount = 0;
+
+  const payloadLimitError = (label: string, bytes: number): MemoryBudgetError => {
+    const snapshot = guard.assertWithinBudget(label);
+    return new MemoryBudgetError(
+      'PAYLOAD_LIMIT_EXCEEDED',
+      `Workspace file "${label}" (${bytes} bytes) exceeds payload limit (${guard.maxPayloadBytes} bytes).`,
+      snapshot,
+    );
+  };
+
+  const readRegularFile = (realAbs: string, relative: string, declaredSize: number): string => {
+    const label = `workspace:${relative}`;
+    if (declaredSize > guard.maxPayloadBytes) {
+      throw payloadLimitError(label, declaredSize);
+    }
+    const buffer = fs.readFileSync(realAbs);
+    // Re-check after reading in case the file grew between stat and read.
+    guard.assertPayloadSize(buffer, label);
+    totalBytes += buffer.byteLength;
+    if (totalBytes > guard.maxContextBytes) {
+      const snapshot = guard.assertWithinBudget('workspace-file-map');
+      throw new MemoryBudgetError(
+        'CONTEXT_LIMIT_EXCEEDED',
+        `Workspace context after "${relative}" (${totalBytes} bytes across ${fileCount + 1} files) exceeds limit (${guard.maxContextBytes} bytes).`,
+        snapshot,
+      );
+    }
+    fileCount += 1;
+    return buffer.toString('utf8');
+  };
+
   const walk = (dir: string, prefix: string): void => {
     const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
@@ -862,7 +912,7 @@ function readWorkspaceFileMap(rootDir: string): Record<string, string> {
       }
       if (stat.isFile() && /\.(pyc|pyo)$/i.test(entry.name)) continue;
       if (stat.isDirectory()) walk(realAbs, relative);
-      else if (stat.isFile()) files[relative] = fs.readFileSync(realAbs, 'utf8');
+      else if (stat.isFile()) files[relative] = readRegularFile(realAbs, relative, stat.size);
     }
   };
   walk(realRoot, '');

@@ -9,9 +9,11 @@ import {
   materializeBlueprint,
 } from '../commercial/blueprint_factory';
 import { decomposeCommercialMission } from '../commercial/decomposer';
+import { MemoryBudgetError, MemoryBudgetGuard } from '../runtime/memory_guard';
 import {
   executeV6Batch,
   executeV6Ticket,
+  readWorkspaceFileMap,
   V6PipelineError,
   type V6PipelineEvent,
 } from './v6_pipeline';
@@ -1108,6 +1110,126 @@ test('executeV6Batch rejects invalid plan DAG/phases and pipeline rejects symlin
       (err: unknown) => (err as { code?: string }).code === 'PATH_ESCAPE',
     );
     assert.equal(synthCalls, 0);
+    assertNoNewSandboxes(before);
+  } finally {
+    removeDir(root);
+  }
+});
+
+test('readWorkspaceFileMap enforces per-file payload, cumulative context and RSS memory budgets', () => {
+  const root = createTempRoot('omega-v6-filemap-budget-');
+  try {
+    fs.mkdirSync(path.join(root, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'src', 'small.txt'), 'hello', 'utf8');
+    fs.writeFileSync(path.join(root, 'src', 'second.txt'), 'world', 'utf8');
+    const lowMemory = () => ({ rss: 1024 * 1024, heapUsed: 512 * 1024 });
+
+    const perFileGuard = new MemoryBudgetGuard({ maxPayloadBytes: 4, readMemory: lowMemory });
+    assert.throws(
+      () => readWorkspaceFileMap(root, { guard: perFileGuard }),
+      (err: unknown) => err instanceof MemoryBudgetError && err.code === 'PAYLOAD_LIMIT_EXCEEDED',
+    );
+
+    const contextGuard = new MemoryBudgetGuard({ maxPayloadBytes: 8, maxContextBytes: 8, readMemory: lowMemory });
+    assert.throws(
+      () => readWorkspaceFileMap(root, { guard: contextGuard }),
+      (err: unknown) => err instanceof MemoryBudgetError && err.code === 'CONTEXT_LIMIT_EXCEEDED',
+    );
+
+    const rssGuard = new MemoryBudgetGuard({
+      maxRssBytes: 1024,
+      readMemory: () => ({ rss: 2048, heapUsed: 512 }),
+    });
+    assert.throws(
+      () => readWorkspaceFileMap(root, { guard: rssGuard }),
+      (err: unknown) => err instanceof MemoryBudgetError && err.code === 'MEMORY_BUDGET_EXCEEDED',
+    );
+
+    const map = readWorkspaceFileMap(root, { guard: new MemoryBudgetGuard({ readMemory: lowMemory }) });
+    assert.deepEqual(map, { 'src/second.txt': 'world', 'src/small.txt': 'hello' });
+
+    fs.writeFileSync(path.join(root, 'oversized.bin'), Buffer.alloc(512 * 1024 + 1, 0x61));
+    assert.throws(
+      () => readWorkspaceFileMap(root),
+      (err: unknown) => err instanceof MemoryBudgetError && err.code === 'PAYLOAD_LIMIT_EXCEEDED',
+    );
+    fs.rmSync(path.join(root, 'oversized.bin'));
+
+    for (const name of ['a.bin', 'b.bin', 'c.bin']) {
+      fs.writeFileSync(path.join(root, name), Buffer.alloc(400 * 1024, 0x62));
+    }
+    assert.throws(
+      () => readWorkspaceFileMap(root),
+      (err: unknown) => err instanceof MemoryBudgetError && err.code === 'CONTEXT_LIMIT_EXCEEDED',
+    );
+  } finally {
+    removeDir(root);
+  }
+});
+
+test('executeV6Ticket rejects closed-loop healing with PAYLOAD_LIMIT_EXCEEDED when the workspace exceeds the payload cap', async () => {
+  const root = createTempRoot('omega-v6-heal-budget-');
+  const workspace = path.join(root, 'pos');
+  try {
+    materializeBlueprint({
+      blueprintId: 'desktop-pos-repair-suite',
+      targetDir: workspace,
+      allowedRoots: [root],
+      projectName: 'ShopPOS',
+      clientName: 'Acme',
+    });
+    const originalInvoices = fs.readFileSync(path.join(workspace, 'invoices.py'), 'utf8');
+    const brokenInvoices = `${originalInvoices.trimEnd()}\n\ndef currency_label(amount, currency='EGP')\n    return str(amount) + ' ' + str(currency)\n`;
+    const oversizedName = 'oversized-note.txt';
+    const oversizedContent = 'x'.repeat(512 * 1024 + 1);
+    fs.writeFileSync(path.join(workspace, oversizedName), oversizedContent, 'utf8');
+    const audits: Array<{ action: string; outcome: unknown }> = [];
+    const before = sandboxDirs();
+
+    const report = await executeV6Ticket({
+      blueprintId: 'desktop-pos-repair-suite',
+      brief: 'Add currency label helper to invoices module',
+      targetLang: 'en',
+      workspaceDir: workspace,
+      ticketId: 'T2.1',
+      allowedRoots: [root],
+      deps: {
+        synthesize: async () => ({
+          text: JSON.stringify({
+            architectureSummary: 'Added currency_label helper with a syntax defect repaired by deterministic healing.',
+            files: [{ path: 'invoices.py', content: brokenInvoices }],
+            unresolved: [],
+          }),
+        }),
+        audit: (entry) => audits.push({ action: entry.action, outcome: entry.outcome }),
+      },
+    });
+
+    assert.equal(report.passed, false);
+    assert.equal(report.accepted, false);
+    assert.equal(report.rolledBack, true);
+    assert.equal(report.errorCode, 'SYNTAX_CHECK_FAILED');
+    assert.equal(report.verificationRan, false);
+    assert.equal(report.commit.attempted, false);
+    assert.equal(report.rollback.realWorkspaceUnchanged, true);
+    assert.equal(report.rollback.discardedSandbox, true);
+    assert.equal(fs.readFileSync(path.join(workspace, 'invoices.py'), 'utf8'), originalInvoices);
+    assert.equal(fs.readFileSync(path.join(workspace, oversizedName), 'utf8'), oversizedContent);
+
+    const healingAudits = audits.filter((entry) => entry.action === 'v6.healing');
+    assert.equal(healingAudits.length, 1);
+    const healing = healingAudits[0].outcome as {
+      status: string;
+      originalErrorCode: string;
+      failureReason: string;
+      attempts: number;
+      attemptEvidence: unknown[];
+    };
+    assert.equal(healing.status, 'rejected');
+    assert.equal(healing.originalErrorCode, 'SYNTAX_CHECK_FAILED');
+    assert.equal(healing.attempts, 0);
+    assert.deepEqual(healing.attemptEvidence, []);
+    assert.match(healing.failureReason, /PAYLOAD_LIMIT_EXCEEDED/);
     assertNoNewSandboxes(before);
   } finally {
     removeDir(root);

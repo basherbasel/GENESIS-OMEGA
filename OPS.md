@@ -6,7 +6,7 @@
 
 | الركن | الملف المرجعي | ما يضمنه |
 |---|---|---|
-| جرد الملفات والاختبارات | `INVENTORY.md` | 192 ملفاً، 43 ملف اختبار، 295 حالة (291 ناجح + 4 POSIX متخطّاة على Windows) — بالأوامر لا بالتقدير |
+| جرد الملفات والاختبارات | `INVENTORY.md` | 192 ملفاً، 43 ملف اختبار، 298 حالة (294 ناجح + 4 POSIX متخطّاة على Windows) — بالأوامر لا بالتقدير |
 | مخزن الحالة | `data/omega_store.db` (WAL) + مرآة `omega_store.json` | كتابة ذرية، وهجرة تلقائية من المرآة عند الاستعادة |
 | البث المباشر | `GET /api/events` (SSE) | `event: ready` و`event: state` و`event: job`، نبضة كل 15 ثانية |
 | المهام الخلفية | `POST /api/jobs` + `GET /api/jobs/:id` | يُعيد `jobId` فوراً؛ الحالة `queued/running/done/failed` وتُدفع عبر SSE |
@@ -24,7 +24,7 @@
 ```
 npm run dev            تشغيل الاستوديو على 127.0.0.1:3000
 npm run backup         نسخ حالة التشغيل
-npm run check          lint + 295 اختبار (291 ناجح + 4 POSIX متخطّاة على Windows) + فحص أسرار + doctor
+npm run check          lint + 298 اختبار (294 ناجح + 4 POSIX متخطّاة على Windows) + فحص أسرار + doctor
 npm run doctor         فحص جاهزية مفصّل بجدول [✓/✗/—]
 npm run doctor -- --ci فحص CI: البوابات المحمولة تُنفَّذ، والبوابات المضيفة تُعلَن كمتخطاة لا كنجاح صامت
 npm run test:e2e    16 اختبار متصفح حقيقي (Playwright chromium)، منفصل عن npm test
@@ -116,7 +116,7 @@ curl -X POST http://127.0.0.1:3000/api/v6/execute-batch \
   -d '{"blueprintId":"web-saas-rbac","workspaceDir":"data/workspaces/commercial/web-saas-rbac"}'
 ```
 
-مراحل التدقيق والتطوير تُبثّ على `/api/events` تحت الموضوع `ingest` وتظهر مباشرة في تبويب أوامر الشركة. توزيع الفرقة (`/api/fleet/dispatch`) محدود المعدل ويُبثّ على الموضوع `work_order`، ولوحة «فرقة المتخصصين البرمجيين» في تبويب أوامر الشركة تعرض القدرات وتوجّه المهام وتُظهر تقرير التوزيع وفشله المغلق. منسّق v6 (`/api/v6/execute-ticket` و`/api/v6/execute-batch`) محدود المعدل أيضاً، يبثّ `v6.ticket_progress`/`v6.ticket_complete`/`v6.batch_complete` على `work_order`، ويعرض شريط تقدم حياً لكل تذكرة في لوحة `enterprise-v6`. عند قطع اتصال العميل يُمرَّر `AbortSignal` إلى خط الأنابيب فيتوقف بأمان ويعيد التراجع دون كتابة؛ المهلة الكلية للتحقق تُعاد كـ `VERIFICATION_TIMEOUT` مع قتل شجرة العملية، وأي مستمع SSE/تدقيق تالف معزول عن النتيجة، والتنظيف الدوري يزيل نسخ `omega-v6-sandbox-*` القديمة. عند فشل تحقق حقيقي (لا فشل بوابة أمان/صياغة) يحاول المنسّق شفاءً حتمياً محدوداً (جولتان كحد أقصى، 6 مرشحات/جولة، 8 ملفات و500KB كحد أقصى، إعادة تحقق إلزامية) ضمن أهداف التذكرة فقط، ويُسجَّل القرار في التدقيق تحت `v6.healing`؛ أي خروج عن الحدود أو فشل إعادة التحقق يعيد الخطأ الأصلي مع تراجع كامل.
+مراحل التدقيق والتطوير تُبثّ على `/api/events` تحت الموضوع `ingest` وتظهر مباشرة في تبويب أوامر الشركة. توزيع الفرقة (`/api/fleet/dispatch`) محدود المعدل ويُبثّ على الموضوع `work_order`، ولوحة «فرقة المتخصصين البرمجيين» في تبويب أوامر الشركة تعرض القدرات وتوجّه المهام وتُظهر تقرير التوزيع وفشله المغلق. منسّق v6 (`/api/v6/execute-ticket` و`/api/v6/execute-batch`) محدود المعدل أيضاً، يبثّ `v6.ticket_progress`/`v6.ticket_complete`/`v6.batch_complete` على `work_order`، ويعرض شريط تقدم حياً لكل تذكرة في لوحة `enterprise-v6`. عند قطع اتصال العميل يُمرَّر `AbortSignal` إلى خط الأنابيب فيتوقف بأمان ويعيد التراجع دون كتابة؛ المهلة الكلية للتحقق تُعاد كـ `VERIFICATION_TIMEOUT` مع قتل شجرة العملية، وأي مستمع SSE/تدقيق تالف معزول عن النتيجة، والتنظيف الدوري يزيل نسخ `omega-v6-sandbox-*` القديمة. عند فشل تحقق حقيقي (لا فشل بوابة أمان/صياغة) يحاول المنسّق شفاءً حتمياً محدوداً (جولتان كحد أقصى، 6 مرشحات/جولة، 8 ملفات و500KB كحد أقصى، إعادة تحقق إلزامية) ضمن أهداف التذكرة فقط، ويُسجَّل القرار في التدقيق تحت `v6.healing`؛ تُقرأ خريطة ملفات مساحة العمل عبر `readWorkspaceFileMap` بحدود `MemoryBudgetGuard` (512KiB/ملف، 1MiB سياق تراكمي، 2GiB RSS)، وأي تجاوز يرفض الشفاء بالخطأ الأصلي مع تراجع كامل.
 
 ## التهيئة على جهاز جديد
 
@@ -192,6 +192,6 @@ sh scripts/bootstrap.sh --create-brains
 - rate limit مطبّق على `/api/projects` و`/api/voice/*` و`/api/solutions/generate` و`/api/fleet/dispatch` و`/api/v6/*` بـ 120/دقيقة؛ يمكن تضييقه بـ `OMEGA_RATE_LIMIT_MAX`.
 - طلبات v6 الطويلة تحترم قطع الاتصال والمهلة الكلية (`VERIFICATION_TIMEOUT`)؛ لا تُرسل استجابة إذا أُغلق الاتصال، وتُنظَّف النسخ المؤقتة في `finally`.
 - بقية مسارات `/api/*` و`/sandbox/*` غير محدودة؛ لا تعرض المنفذ للشبكة.
-- `/api/projects/:id/sandbox/start` يشغّل العملية داخل Job Object على Windows؛ الإيقاف يقتل الأبناء تلقائياً. على Linux يُغلَّف التشغيل بـ `bwrap` (`--unshare-net` في وضع `isolated`) وعلى macOS بـ `sandbox-exec` (Seatbelt `(deny default)` و`(deny network*)` في وضع `isolated`).
-- العزل الافتراضي `network: 'isolated'` يمنع الشبكة والكتابة خارج مساحة العمل، و`network: 'host'` يُستخدم صراحةً في `sandbox_runner` للمعاينة الحية فقط (loopback). القراءة من نظام ملفات المضيف تبقى مسموحة، و`sandbox-exec` واجهة مهجورة لدى Apple.
+- `/api/projects/:id/sandbox/start` يشغّل العملية داخل Job Object على Windows؛ الإيقاف يقتل الأبناء تلقائياً. على Linux يُغلَّف التشغيل بـ `bwrap` (جذر tmpfs فارغ ومسارات نظام/سلسلة أدوات منسّقة للقراءة فقط، و`--unshare-net` في وضع `isolated`) وعلى macOS بـ `sandbox-exec` (Seatbelt `(deny default)` بقاعدة `file-read*` محصورة و`(deny network*)` في وضع `isolated`).
+- العزل الافتراضي `network: 'isolated'` يمنع الشبكة والكتابة خارج مساحة العمل ويحصر القراءة في مسارات النظام/سلسلة الأدوات المنسّقة ومدخلات `/etc`/`/private/etc` المحددة وworkspace وجذور الملف التنفيذي و`readOnlyPaths`؛ لا يُربط جذر المضيف ولا مجلد المنزل ولا `/etc/shadow` ولا `/System/Volumes/Data`، وتبقى المسارات المسموحة نفسها قابلة للقراءة. `network: 'host'` يُستخدم صراحةً في `sandbox_runner` للمعاينة الحية فقط (loopback)، و`sandbox-exec` واجهة مهجورة لدى Apple.
 - غياب `bwrap`/`sandbox-exec` أو فشل probe الإقلاع يُرجع `SANDBOX_UNAVAILABLE` ولا يوجد مسار غير معزول. التفاصيل والقيود المتبقية في `docs/sandbox-threat-model.md` و`LIMITATIONS.md`.

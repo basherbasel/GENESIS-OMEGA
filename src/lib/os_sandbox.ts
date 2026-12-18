@@ -3,15 +3,19 @@
  *
  * Windows: a detached PowerShell supervisor assigns the child process to a
  * Job Object with KILL_ON_JOB_CLOSE, so descendants cannot outlive the sandbox.
- * Linux: the child is wrapped in bubblewrap (`bwrap`) with a read-only root,
- * a read-write bind limited to the workspace, and unshared PID/IPC/UTS
- * namespaces plus parent-death signalling and process-group termination;
- * network is unshared by default (`isolated`) and shared only on explicit
- * `host` mode for live-preview loopback reachability.
+ * Linux: the child is wrapped in bubblewrap (`bwrap`) with a minimal empty
+ * tmpfs root, read-only binds limited to system toolchain/config paths plus
+ * the workspace, a read-write bind limited to the workspace, and unshared
+ * PID/IPC/UTS namespaces plus parent-death signalling and process-group
+ * termination; host home/arbitrary paths are not mounted. Network is unshared
+ * by default (`isolated`) and shared only on explicit `host` mode for
+ * live-preview loopback reachability.
  * macOS: the child is wrapped in `sandbox-exec` with a default-deny Seatbelt
- * profile whose only writable file locations are the workspace and /dev/null,
- * and which denies network operations in `isolated` mode unless `host` is
- * explicitly requested. Windows Job Objects do not isolate the network.
+ * profile whose read rules are limited to system/toolchain paths, curated
+ * /etc files and the workspace, whose only writable file locations are the
+ * workspace and /dev/null, and which denies network operations in `isolated`
+ * mode unless `host` is explicitly requested. Windows Job Objects do not
+ * isolate the network.
  *
  * Failures are explicit `SANDBOX_UNAVAILABLE` errors; a startup isolation probe
  * runs before every POSIX launch so a missing or broken wrapper fails closed
@@ -126,6 +130,15 @@ function resolveSandboxWorkspace(workspaceDir: string): string {
 /** Network namespace policy for isolated spawns. */
 export type SandboxNetworkMode = 'isolated' | 'host';
 
+export interface SandboxSpawnOptions {
+  network?: SandboxNetworkMode;
+  /**
+   * Extra host paths exposed read-only inside POSIX sandboxes (toolchain roots
+   * only). Filesystem roots are rejected; relative paths are ignored.
+   */
+  readOnlyPaths?: string[];
+}
+
 /**
  * Validates the requested network mode before any process is spawned.
  * Anything outside the two supported values fails closed.
@@ -139,27 +152,204 @@ function resolveNetworkMode(network: SandboxNetworkMode | undefined): SandboxNet
 }
 
 /**
+ * System paths exposed read-only on Linux. `--ro-bind-try` ignores entries
+ * absent on a given distro; the probe still fails closed if no usable
+ * toolchain is available. The host root, home directories and `/var` are never
+ * exposed.
+ */
+const BUBBLEWRAP_SYSTEM_READONLY_PATHS = [
+  '/usr',
+  '/bin',
+  '/sbin',
+  '/lib',
+  '/lib32',
+  '/lib64',
+  '/libx32',
+] as const;
+
+/**
+ * Curated `/etc` entries needed by the dynamic loader, NSS, TLS and timezone
+ * handling. The whole `/etc` tree (shadow, SSH host keys, machine secrets) is
+ * deliberately not mounted.
+ */
+const BUBBLEWRAP_ETC_READONLY_PATHS = [
+  '/etc/ld.so.cache',
+  '/etc/ld.so.conf',
+  '/etc/ld.so.conf.d',
+  '/etc/alternatives',
+  '/etc/ssl',
+  '/etc/ca-certificates',
+  '/etc/pki',
+  '/etc/nsswitch.conf',
+  '/etc/host.conf',
+  '/etc/gai.conf',
+  '/etc/hosts',
+  '/etc/resolv.conf',
+  '/etc/services',
+  '/etc/protocols',
+  '/etc/passwd',
+  '/etc/group',
+  '/etc/localtime',
+  '/etc/timezone',
+  '/etc/os-release',
+  '/etc/lsb-release',
+  '/etc/terminfo',
+] as const;
+
+/**
+ * macOS system subtrees required for dyld, system frameworks, local binaries
+ * and validated toolchains. `/System/Volumes/Data` (which holds user homes) is
+ * deliberately excluded even though it lives under `/System`.
+ */
+const SEATBELT_SYSTEM_READ_SUBPATHS = [
+  '/System/Library',
+  '/System/Cryptexes',
+  '/System/Volumes/Preboot',
+  '/usr',
+  '/bin',
+  '/sbin',
+  '/Library/Frameworks',
+  '/Library/Developer',
+  '/opt/homebrew',
+  '/private/var/db/dyld',
+  '/private/var/db/timezone',
+  '/dev/fd',
+] as const;
+
+const SEATBELT_ETC_READ_SUBPATHS = ['/private/etc/ssl'] as const;
+
+const SEATBELT_ETC_READ_LITERALS = [
+  '/private/etc/passwd',
+  '/private/etc/group',
+  '/private/etc/hosts',
+  '/private/etc/resolv.conf',
+  '/private/etc/nsswitch.conf',
+  '/private/etc/protocols',
+  '/private/etc/services',
+  '/private/etc/localtime',
+  '/private/etc/timezone',
+  '/private/etc/locale.alias',
+  '/private/etc/host.conf',
+  '/private/etc/gai.conf',
+] as const;
+
+const SEATBELT_DEV_READ_LITERALS = [
+  '/dev/null',
+  '/dev/zero',
+  '/dev/random',
+  '/dev/urandom',
+  '/dev/tty',
+] as const;
+
+function normalizeReadOnlyHostPath(raw: string): string | null {
+  const value = String(raw || '').trim();
+  if (!value || !value.startsWith('/')) return null;
+  const resolved = path.posix.resolve(value);
+  if (resolved === '/') {
+    throw new SandboxUnavailableError('refusing to expose filesystem root as readable sandbox path: /');
+  }
+  return resolved;
+}
+
+/**
+ * Derives minimal read-only roots for a POSIX executable: its install prefix
+ * (for runtimes such as Node/Python) and, when the executable lives inside a
+ * `node_modules` tree (e.g. the local `tsx` shim), that node_modules root.
+ * Windows and nonexistent paths contribute nothing.
+ */
+function executableReadOnlyRoots(executable: string): string[] {
+  if (process.platform === 'win32') return [];
+  const value = String(executable || '').trim();
+  if (!value.startsWith('/')) return [];
+  let realExecutable: string;
+  try {
+    realExecutable = fs.realpathSync(value);
+  } catch {
+    return [];
+  }
+  if (!realExecutable.startsWith('/')) return [];
+  const roots = new Set<string>();
+  const binDir = path.dirname(realExecutable);
+  const binName = path.basename(binDir);
+  const prefix = binName === 'bin' || binName === 'sbin' ? path.dirname(binDir) : binDir;
+  if (prefix && prefix !== '/') roots.add(prefix);
+  const marker = `${path.sep}node_modules${path.sep}`;
+  const markerIndex = realExecutable.indexOf(marker);
+  if (markerIndex >= 0) {
+    const nodeModulesRoot = realExecutable.slice(0, markerIndex + `${path.sep}node_modules`.length);
+    if (nodeModulesRoot && nodeModulesRoot !== '/') roots.add(nodeModulesRoot);
+  }
+  return [...roots]
+    .map((root) => normalizeReadOnlyHostPath(root))
+    .filter((root): root is string => Boolean(root));
+}
+
+/**
+ * Collects extra read-only host paths for POSIX sandboxes, excluding anything
+ * already covered by the static allowlist and pruning nested duplicates.
+ */
+function collectReadOnlyHostPaths(
+  executable: string | undefined,
+  options: SandboxSpawnOptions,
+  staticCoverage: readonly string[],
+): string[] {
+  const candidates: string[] = [];
+  for (const raw of options.readOnlyPaths ?? []) {
+    const normalized = normalizeReadOnlyHostPath(String(raw));
+    if (normalized) candidates.push(normalized);
+  }
+  if (process.platform !== 'win32') {
+    candidates.push(...executableReadOnlyRoots(process.execPath));
+    if (executable) candidates.push(...executableReadOnlyRoots(executable));
+  }
+  const result: string[] = [];
+  for (const candidate of candidates) {
+    if (staticCoverage.some((base) => candidate === base || candidate.startsWith(`${base}/`))) continue;
+    if (result.some((existing) => candidate === existing || candidate.startsWith(`${existing}/`))) continue;
+    for (let index = result.length - 1; index >= 0; index -= 1) {
+      if (result[index].startsWith(`${candidate}/`)) result.splice(index, 1);
+    }
+    if (!result.includes(candidate)) result.push(candidate);
+  }
+  return result.sort((a, b) => a.localeCompare(b));
+}
+
+/**
  * Builds the bubblewrap argv for one isolated process.
  *
- * `--ro-bind / /` exposes the host runtime read-only; the workspace is then
- * re-bound read-write at the same absolute path, `/tmp` gets a private tmpfs,
- * and PID/IPC/UTS namespaces are unshared. `network: 'isolated'` (the default)
- * additionally adds `--unshare-net`; `network: 'host'` keeps the host network
- * namespace so live-preview servers stay reachable from host loopback. The
- * same mode is enforced on macOS through `buildSeatbeltProfile`; Windows Job
- * Objects do not isolate the network. `--die-with-parent` and `--new-session`
- * stop descendants outliving the wrapper or injecting terminal input. The
- * trailing `--` keeps executable arguments out of bwrap's parser.
+ * The sandbox starts from bubblewrap's empty tmpfs root instead of binding `/`.
+ * Only curated system/toolchain paths and `/etc` loader config are bound
+ * read-only (`--ro-bind-try` tolerates distro-specific absences); the workspace
+ * is bound read-write at the same absolute path and `/tmp` gets a private
+ * tmpfs. Host home directories and arbitrary host paths are therefore absent
+ * inside the sandbox. PID/IPC/UTS namespaces are unshared. `network:
+ * 'isolated'` (the default) adds `--unshare-net`; `network: 'host'` keeps the
+ * host network namespace so live-preview servers stay reachable from host
+ * loopback. `--die-with-parent` and `--new-session` stop descendants
+ * outliving the wrapper or injecting terminal input. The trailing `--` keeps
+ * executable arguments out of bwrap's parser.
  */
 export function buildBubblewrapArgs(
   workspaceDir: string,
   exe: string,
   args: string[],
-  options: { network?: SandboxNetworkMode } = {},
+  options: SandboxSpawnOptions = {},
 ): string[] {
   if (!exe || !exe.trim()) throw new SandboxUnavailableError('sandbox executable path is required');
   const workspace = resolveSandboxWorkspace(workspaceDir);
   const network = resolveNetworkMode(options.network);
+  const readOnlyPaths = collectReadOnlyHostPaths(exe, options, [
+    ...BUBBLEWRAP_SYSTEM_READONLY_PATHS,
+    ...BUBBLEWRAP_ETC_READONLY_PATHS,
+  ]);
+  const readOnlyArgs: string[] = [];
+  for (const hostPath of [
+    ...BUBBLEWRAP_SYSTEM_READONLY_PATHS,
+    ...BUBBLEWRAP_ETC_READONLY_PATHS,
+    ...readOnlyPaths,
+  ]) {
+    readOnlyArgs.push('--ro-bind-try', hostPath, hostPath);
+  }
   return [
     '--die-with-parent',
     '--new-session',
@@ -167,15 +357,13 @@ export function buildBubblewrapArgs(
     '--unshare-pid',
     '--unshare-ipc',
     '--unshare-uts',
-    '--ro-bind',
-    '/',
-    '/',
     '--dev',
     '/dev',
     '--proc',
     '/proc',
     '--tmpfs',
     '/tmp',
+    ...readOnlyArgs,
     '--bind',
     workspace,
     workspace,
@@ -191,23 +379,49 @@ function escapeSeatbeltString(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]/g, ' ');
 }
 
+function uniqueStrings(values: readonly string[]): string[] {
+  return [...new Set(values)];
+}
+
 /**
  * Builds a default-deny Seatbelt profile for `sandbox-exec`.
  *
- * The only writable locations are the resolved workspace subtree and
- * `/dev/null`; host reads/process execution are allowed so local toolchains can
- * run, while file writes outside the workspace are denied by the kernel.
- * `options.network` defaults to `'isolated'`, which emits `(deny network*)`;
- * only an explicit `'host'` mode adds `(allow network*)` for live-preview
- * loopback reachability. Invalid modes fail closed before a profile is built.
+ * Read access is limited to curated system/toolchain subtrees, curated
+ * `/private/etc` entries, device files and the workspace; user homes and
+ * arbitrary host paths are denied. The only writable locations are the
+ * resolved workspace subtree and `/dev/null`. `options.network` defaults to
+ * `'isolated'`, which emits `(deny network*)`; only an explicit `'host'` mode
+ * adds `(allow network*)` for live-preview loopback reachability. Invalid
+ * modes fail closed before a profile is built.
  */
 export function buildSeatbeltProfile(
   workspaceDir: string,
-  options: { network?: SandboxNetworkMode } = {},
+  options: SandboxSpawnOptions = {},
 ): string {
   const workspace = resolveSandboxWorkspace(workspaceDir);
   const network = resolveNetworkMode(options.network);
   const escaped = escapeSeatbeltString(workspace);
+  const extraRoots = collectReadOnlyHostPaths(process.execPath, options, [
+    ...SEATBELT_SYSTEM_READ_SUBPATHS,
+    ...SEATBELT_ETC_READ_SUBPATHS,
+    ...SEATBELT_ETC_READ_LITERALS,
+    ...SEATBELT_DEV_READ_LITERALS,
+  ]);
+  const readSubpaths = uniqueStrings([
+    ...SEATBELT_SYSTEM_READ_SUBPATHS,
+    ...SEATBELT_ETC_READ_SUBPATHS,
+    ...extraRoots,
+    workspace,
+  ]);
+  const readLiterals = uniqueStrings([
+    ...SEATBELT_ETC_READ_LITERALS,
+    ...SEATBELT_DEV_READ_LITERALS,
+    workspace,
+  ]);
+  const readClauses = [
+    ...readSubpaths.map((entry) => `(subpath "${escapeSeatbeltString(entry)}")`),
+    ...readLiterals.map((entry) => `(literal "${escapeSeatbeltString(entry)}")`),
+  ];
   return [
     '(version 1)',
     '(deny default)',
@@ -216,7 +430,7 @@ export function buildSeatbeltProfile(
     '(allow sysctl-read)',
     '(allow mach-lookup)',
     network === 'host' ? '(allow network*)' : '(deny network*)',
-    '(allow file-read*)',
+    `(allow file-read* ${readClauses.join(' ')})`,
     `(allow file-write* (subpath "${escaped}") (literal "${escaped}") (literal "/dev/null"))`,
   ].join('\n');
 }
@@ -317,16 +531,42 @@ export interface IsolatedProcess {
   tempDir: string;
 }
 
+/**
+ * Resolves a bare executable name against the host PATH before wrapping it in
+ * bwrap/Seatbelt. The resolved absolute path is what the sandbox builders use
+ * to derive minimal read-only toolchain roots; an absolute path is returned
+ * unchanged and an unresolvable name is left for the wrapper to report.
+ */
+function resolveExecutableOnHost(exe: string, env: NodeJS.ProcessEnv): string {
+  const value = String(exe || '').trim();
+  if (!value || value.includes('/')) return value;
+  const searchPath = String(env.PATH ?? env.Path ?? process.env.PATH ?? '');
+  for (const dir of searchPath.split(path.posix.delimiter)) {
+    if (!dir) continue;
+    const candidate = path.posix.join(dir, value);
+    try {
+      const stat = fs.statSync(candidate);
+      if (!stat.isFile()) continue;
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return fs.realpathSync(candidate);
+    } catch {
+      // keep searching remaining PATH entries
+    }
+  }
+  return value;
+}
+
 async function spawnPosixIsolated(
   kind: 'bubblewrap' | 'sandbox-exec',
   exe: string,
   args: string[],
   cwd: string,
   env: NodeJS.ProcessEnv,
-  options: { network?: SandboxNetworkMode } = {},
+  options: SandboxSpawnOptions = {},
 ): Promise<IsolatedProcess> {
   const rawCwd = String(cwd || '').trim();
   if (!rawCwd) throw new SandboxUnavailableError('working directory is required for isolated spawn');
+  const network = resolveNetworkMode(options.network);
   let realCwd: string;
   try {
     realCwd = fs.realpathSync(rawCwd);
@@ -336,6 +576,17 @@ async function spawnPosixIsolated(
       `working directory unavailable: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
+
+  const resolvedExe = resolveExecutableOnHost(exe, env);
+  // Seatbelt profiles have no executable argument, so executable-derived
+  // read-only roots are folded into options for both wrappers.
+  const effectiveOptions: SandboxSpawnOptions = {
+    network,
+    readOnlyPaths: [
+      ...(options.readOnlyPaths ?? []),
+      ...executableReadOnlyRoots(resolvedExe),
+    ],
+  };
 
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-iso-'));
   const stdoutFile = path.join(tempDir, 'stdout.log');
@@ -349,14 +600,18 @@ async function spawnPosixIsolated(
   try {
     if (kind === 'bubblewrap') {
       command = 'bwrap';
-      spawnArgs = buildBubblewrapArgs(realCwd, exe, args, options);
+      spawnArgs = buildBubblewrapArgs(realCwd, resolvedExe, args, effectiveOptions);
       // Probe the real namespace/bind setup before launching generated code.
-      const probe = spawnSync(command, buildBubblewrapArgs(realCwd, process.execPath, ['-e', '0'], options), {
-        encoding: 'utf8',
-        timeout: 8000,
-        env,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
+      const probe = spawnSync(
+        command,
+        buildBubblewrapArgs(realCwd, process.execPath, ['-e', '0'], effectiveOptions),
+        {
+          encoding: 'utf8',
+          timeout: 8000,
+          env,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        },
+      );
       if (probe.error || probe.status !== 0) {
         const detail =
           (probe.error?.message || probe.stderr || '').trim().slice(0, 400) ||
@@ -366,7 +621,7 @@ async function spawnPosixIsolated(
     } else {
       command = '/usr/bin/sandbox-exec';
       const profileFile = path.join(tempDir, 'seatbelt.sb');
-      fs.writeFileSync(profileFile, buildSeatbeltProfile(realCwd, options), 'utf-8');
+      fs.writeFileSync(profileFile, buildSeatbeltProfile(realCwd, effectiveOptions), 'utf-8');
       const probe = spawnSync(command, ['-f', profileFile, process.execPath, '-e', '0'], {
         cwd: realCwd,
         encoding: 'utf8',
@@ -380,7 +635,7 @@ async function spawnPosixIsolated(
           `exit ${String(probe.status)}`;
         throw new SandboxUnavailableError(`sandbox-exec isolation probe failed: ${detail}`);
       }
-      spawnArgs = ['-f', profileFile, exe, ...args.map((arg) => String(arg))];
+      spawnArgs = ['-f', profileFile, resolvedExe, ...args.map((arg) => String(arg))];
     }
   } catch (err) {
     cleanup();
@@ -442,20 +697,25 @@ async function spawnPosixIsolated(
  * `options.network` defaults to `'isolated'`. On POSIX, `isolated` denies
  * network access (`bwrap --unshare-net` and Seatbelt `(deny network*)`) while
  * `host` explicitly shares the host network for live-preview loopback; Windows
- * Job Objects do not isolate the network at all. Invalid values fail closed
- * before any spawn.
+ * Job Objects do not isolate the network at all. POSIX sandboxes also expose
+ * only curated system/toolchain paths, the resolved executable's runtime
+ * roots, optional `options.readOnlyPaths` and the workspace for reading;
+ * arbitrary host paths are hidden. Invalid values fail closed before any spawn.
  */
 export async function spawnIsolated(
   exe: string,
   args: string[],
   cwd: string,
   env: NodeJS.ProcessEnv,
-  options: { network?: SandboxNetworkMode } = {},
+  options: SandboxSpawnOptions = {},
 ): Promise<IsolatedProcess> {
   const network = resolveNetworkMode(options.network);
   const detection = assertSandboxAvailable();
   if (detection.kind === 'bubblewrap' || detection.kind === 'sandbox-exec') {
-    return spawnPosixIsolated(detection.kind, exe, args, cwd, env, { network });
+    return spawnPosixIsolated(detection.kind, exe, args, cwd, env, {
+      network,
+      ...(options.readOnlyPaths ? { readOnlyPaths: options.readOnlyPaths } : {}),
+    });
   }
   if (process.platform !== 'win32') {
     throw new SandboxUnavailableError('Windows Job Object isolation is only available on Windows');
