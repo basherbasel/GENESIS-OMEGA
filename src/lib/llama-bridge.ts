@@ -134,7 +134,8 @@ export async function generate(params: LlamaGenerationParams): Promise<LlamaGene
     timedOut = true;
     timeoutController.abort();
   }, timeoutMs);
-  timer.unref?.();
+  // Keep the deadline timer ref'd: an unref'd timer allows the process to exit
+  // before TIMEOUT is classified when the underlying request has no other handles.
 
   const startedAt = Date.now();
   try {

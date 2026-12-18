@@ -147,25 +147,34 @@ test('heal breaker halts on identical error signatures and process watchdog kill
   await new Promise((resolve) => setTimeout(resolve, 120));
   const killed = await killProcessTree(child.pid || 0);
   assert.equal(killed.killed, true);
-  if (child.exitCode === null) await Promise.race([once(child, 'exit'), new Promise((resolve) => setTimeout(resolve, 5_000))]);
-  assert.notEqual(child.exitCode, null);
+  if (child.exitCode === null && child.signalCode === null) {
+    await Promise.race([once(child, 'exit'), new Promise((resolve) => setTimeout(resolve, 5_000))]);
+  }
+  assert.ok(
+    child.exitCode !== null || child.signalCode !== null,
+    'child process was not observed exiting after killProcessTree',
+  );
 });
 
 test('workspace cleaner removes only old owned temporary directories', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-sweep-'));
   try {
     const old = path.join(root, 'heal_old');
+    const oldSandbox = path.join(root, 'omega-v6-sandbox-old');
     const active = path.join(root, 'heal_active');
     const unrelated = path.join(root, 'keep_me');
-    for (const dir of [old, active, unrelated]) fs.mkdirSync(dir, { recursive: true });
+    for (const dir of [old, oldSandbox, active, unrelated]) fs.mkdirSync(dir, { recursive: true });
     const oldTime = new Date(Date.now() - 2 * 60 * 60 * 1000);
     fs.utimesSync(old, oldTime, oldTime);
+    fs.utimesSync(oldSandbox, oldTime, oldTime);
     const result = sweepStaleWorkspaces([root], {
       maxAgeMs: 60 * 60 * 1000,
       active: new Set([active]),
     });
     assert.ok(result.removed.includes(old));
+    assert.ok(result.removed.includes(oldSandbox));
     assert.equal(fs.existsSync(old), false);
+    assert.equal(fs.existsSync(oldSandbox), false);
     assert.equal(fs.existsSync(active), true);
     assert.equal(fs.existsSync(unrelated), true);
   } finally {

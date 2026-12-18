@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import express from 'express';
+import express, { type Response } from 'express';
 import {
   buildSessionCookie,
   createLoginThrottle,
@@ -131,6 +131,57 @@ import {
   type AuditEntry,
   type AuditLedgerStore,
 } from './src/lib/security/audit_ledger';
+import {
+  CommercialSecurityError as BlueprintSecurityError,
+  defaultCommercialWorkspaceRoots,
+  getCommercialBlueprint,
+  listCommercialBlueprints,
+  materializeBlueprint,
+} from './src/lib/commercial/blueprint_factory';
+import {
+  decomposeCommercialMission,
+  executeMicroTicketPlan,
+} from './src/lib/commercial/decomposer';
+import {
+  CommercialProposalError,
+  generateCommercialProposal,
+  type CommercialCurrency,
+  type CommercialUrgency,
+} from './src/lib/commercial/proposal_engine';
+import {
+  executeV6Batch,
+  executeV6Ticket,
+  V6PipelineError,
+  type V6PipelineDeps,
+  type V6PipelineEvent,
+} from './src/lib/orchestrator/v6_pipeline';
+import {
+  FLEET_CONTRACT_VERSION,
+  fleetCatalogIssues,
+  getFleetCoverage,
+  listFleetAgents,
+  type FleetAgent,
+} from './src/lib/fleet/agent_roster';
+import {
+  ALGORITHM_FAMILIES,
+  DATA_FORMATS,
+  DATA_STRUCTURES,
+  ECOSYSTEM_LANGUAGE_MAP,
+  FLEET_LANGUAGES,
+  MATH_DOMAINS,
+  getFleetMatrixStats,
+} from './src/lib/fleet/capability_matrix';
+import {
+  FleetRoutingError,
+  routeFleetMission,
+  type FleetMissionPlan,
+  type FleetReportLanguage,
+} from './src/lib/fleet/router';
+import {
+  FleetDispatchError,
+  dispatchFleetMission,
+  type FleetDispatchMode,
+} from './src/lib/fleet/dispatcher';
 import type {
   AgentRole,
   BenchmarkReport,
@@ -1040,7 +1091,11 @@ async function startServer() {
   const rateWindowMs = Math.max(1000, Number(process.env.OMEGA_RATE_LIMIT_WINDOW_MS || 60_000));
   const apiLimiter = new RateLimiter(rateMax, rateWindowMs);
   const limitedPath = (p: string) =>
-    p.startsWith('/api/projects') || p.startsWith('/api/voice/') || p.startsWith('/api/solutions/generate');
+    p.startsWith('/api/projects') ||
+    p.startsWith('/api/voice/') ||
+    p.startsWith('/api/solutions/generate') ||
+    p.startsWith('/api/fleet/dispatch') ||
+    p.startsWith('/api/v6/');
 
   app.use((req, res, next) => {
     if (!limitedPath(req.path)) {
@@ -2001,6 +2056,323 @@ code{background:#020617;padding:2px 6px;border-radius:4px;color:#38bdf8}</style>
         detail: runtimeTelemetry.sweepDetail,
       },
     });
+  });
+
+  // v6 Part 1: commercial starter factory, bilingual proposal engine and the
+  // sequential micro-ticket DAG. All inference stays behind local_synthesis.
+  app.get('/api/commercial/blueprints', (_req, res) => {
+    const blueprints = listCommercialBlueprints();
+    res.json({ blueprints, total: blueprints.length });
+  });
+
+  app.post('/api/commercial/proposal', (req, res) => {
+    try {
+      const proposal = generateCommercialProposal({
+        clientName: String(req.body?.clientName || ''),
+        projectTitle: String(req.body?.projectTitle || ''),
+        rawBrief: String(req.body?.rawBrief || ''),
+        blueprintId: String(req.body?.blueprintId || ''),
+        currency: String(req.body?.currency || 'EGP') as CommercialCurrency,
+        urgency: String(req.body?.urgency || 'standard') as CommercialUrgency,
+      });
+      recordAudit(
+        'commercial.proposal',
+        proposal.id,
+        { currency: proposal.currency, urgency: proposal.urgency, total: proposal.pricing.total },
+        proposal.projectTitle,
+      );
+      res.json({ proposal });
+    } catch (err) {
+      res.status(400).json({
+        code: err instanceof CommercialProposalError ? err.code : 'PROPOSAL_FAILED',
+        error: err instanceof Error ? err.message : 'تعذر إعداد المقترح التجاري.',
+      });
+    }
+  });
+
+  app.post('/api/commercial/build', async (req, res) => {
+    try {
+      const blueprintId = String(req.body?.blueprintId || '').trim();
+      const blueprint = getCommercialBlueprint(blueprintId);
+      const brief = String(req.body?.brief || '').trim() || blueprint.descriptionEn;
+      const workspaceRoot = path.join(DATA_DIR, 'workspaces');
+      const safeId = blueprintId.replace(/[^a-z0-9-]/g, '').slice(0, 40) || 'blueprint';
+      const targetDir = path.join(workspaceRoot, 'commercial', `${safeId}_${Date.now()}`);
+
+      const materialization = materializeBlueprint({
+        blueprintId,
+        targetDir,
+        allowedRoots: [workspaceRoot],
+        projectName: String(req.body?.projectName || blueprint.titleEn),
+        clientName: String(req.body?.clientName || 'GENESIS-OMEGA Client'),
+      });
+      const plan = decomposeCommercialMission({
+        brief,
+        blueprintId,
+        targetLang: String(req.body?.targetLang || 'ar'),
+      });
+      const coderOptions = brainInferenceOptions('coder');
+      const execution = await executeMicroTicketPlan({
+        workspaceDir: targetDir,
+        plan,
+        autoRun: req.body?.autoRun === true,
+        model: resolveBrainModel('coder', installedBrains),
+        numCtx: coderOptions.numCtx,
+        numPredict: coderOptions.numPredict,
+        allowedRoots: [workspaceRoot],
+        deps: {
+          audit: (entry) => {
+            recordAudit(entry.action, entry.target, entry.outcome, entry.detail);
+          },
+          onEvent: (event) => {
+            studioEvents.publish('work_order', event);
+          },
+        },
+      });
+      recordAudit(
+        'commercial.build',
+        targetDir,
+        { blueprintId, tickets: plan.tickets.length, passed: execution.passed, autoRun: execution.autoRun },
+        brief.slice(0, 200),
+      );
+      res.status(201).json({ materialization, plan, execution });
+    } catch (err) {
+      res.status(400).json({
+        code: err instanceof BlueprintSecurityError ? err.code : 'COMMERCIAL_BUILD_FAILED',
+        error: err instanceof Error ? err.message : 'تعذر تنفيذ خطة البناء التجاري.',
+      });
+    }
+  });
+
+  // v6 Part 2: bilingual fleet of specialist programmer agents. Routing is
+  // pure/deterministic; dispatch is grounded, fail-closed and local-only.
+  app.get('/api/fleet/agents', (_req, res) => {
+    const agents = listFleetAgents();
+    res.json({ contract: FLEET_CONTRACT_VERSION, agents, total: agents.length });
+  });
+
+  app.get('/api/fleet/capabilities', (_req, res) => {
+    res.json({
+      contract: FLEET_CONTRACT_VERSION,
+      languages: FLEET_LANGUAGES,
+      algorithms: ALGORITHM_FAMILIES,
+      dataStructures: DATA_STRUCTURES,
+      mathDomains: MATH_DOMAINS,
+      dataFormats: DATA_FORMATS,
+      ecosystemLanguageMap: ECOSYSTEM_LANGUAGE_MAP,
+      stats: getFleetMatrixStats(),
+      coverage: getFleetCoverage(),
+      catalogIssues: fleetCatalogIssues(),
+    });
+  });
+
+  app.post('/api/fleet/route', (req, res) => {
+    try {
+      const body = req.body || {};
+      const reportLanguage: FleetReportLanguage | undefined =
+        body.reportLanguage === 'ar' || body.reportLanguage === 'en' ? body.reportLanguage : undefined;
+      const plan = routeFleetMission({
+        mission: String(body.mission || ''),
+        title: body.title !== undefined ? String(body.title) : undefined,
+        targetLanguage: body.targetLanguage !== undefined ? String(body.targetLanguage) : undefined,
+        fileHints: Array.isArray(body.fileHints)
+          ? body.fileHints.map((item: unknown) => String(item))
+          : undefined,
+        agentId: body.agentId !== undefined ? String(body.agentId) : undefined,
+        maxAgents: body.maxAgents !== undefined ? Number(body.maxAgents) : undefined,
+        reportLanguage,
+        evidence: Array.isArray(body.evidence)
+          ? body.evidence.map((item: unknown) => String(item))
+          : undefined,
+      });
+      recordAudit(
+        'fleet.route',
+        plan.id,
+        {
+          lead: plan.squad[0]?.agentId || null,
+          squad: plan.squad.map((member) => member.agentId),
+          detectedLanguages: plan.detectedLanguages,
+          confidence: plan.confidence.level,
+          stages: plan.stages.length,
+        },
+        plan.title,
+      );
+      res.json({ plan });
+    } catch (err) {
+      if (err instanceof FleetRoutingError) {
+        res.status(400).json({ code: err.code, error: err.message });
+        return;
+      }
+      res.status(500).json({
+        code: 'FLEET_ROUTE_FAILED',
+        error: err instanceof Error ? err.message : 'تعذر توجيه المهمة إلى فرقة المتخصصين.',
+      });
+    }
+  });
+
+  app.post('/api/fleet/dispatch', async (req, res) => {
+    try {
+      const body = req.body || {};
+      const plan = body.plan as FleetMissionPlan | undefined;
+      if (
+        !plan ||
+        typeof plan !== 'object' ||
+        typeof plan.id !== 'string' ||
+        typeof plan.mission !== 'string' ||
+        !Array.isArray(plan.stages)
+      ) {
+        res.status(400).json({
+          code: 'INVALID_PLAN',
+          error: 'مطلوب خطة مهمة صالحة من /api/fleet/route.',
+        });
+        return;
+      }
+      const mode = (body.mode === undefined ? 'advisory' : String(body.mode)) as FleetDispatchMode;
+      const report = await dispatchFleetMission({
+        plan,
+        mode,
+        workspaceDir: body.workspaceDir !== undefined ? String(body.workspaceDir) : undefined,
+        targetFiles: Array.isArray(body.targetFiles)
+          ? body.targetFiles.map((item: unknown) => String(item))
+          : undefined,
+        maxStages: body.maxStages !== undefined ? Number(body.maxStages) : undefined,
+        model: body.model !== undefined ? String(body.model) : undefined,
+        numCtx: body.numCtx !== undefined ? Number(body.numCtx) : undefined,
+        numPredict: body.numPredict !== undefined ? Number(body.numPredict) : undefined,
+        timeoutMs: body.timeoutMs !== undefined ? Number(body.timeoutMs) : undefined,
+        deps: {
+          resolveModel: (agent) => {
+            const options = brainInferenceOptions(agent.brainRole);
+            return {
+              model: resolveBrainModel(agent.brainRole, installedBrains),
+              numCtx: options.numCtx,
+              numPredict: options.numPredict,
+            };
+          },
+          audit: (entry) => {
+            recordAudit(entry.action, entry.target, entry.outcome, entry.detail);
+          },
+          onEvent: (event) => {
+            studioEvents.publish('work_order', event);
+          },
+        },
+      });
+      res.json({ report });
+    } catch (err) {
+      const known = err instanceof FleetDispatchError || err instanceof BlueprintSecurityError;
+      res.status(known ? 400 : 500).json({
+        code: known ? (err as FleetDispatchError | BlueprintSecurityError).code : 'FLEET_DISPATCH_FAILED',
+        error: err instanceof Error ? err.message : 'تعذر تنفيذ مهمة الفرقة.',
+      });
+    }
+  });
+
+  // v6 Part 3: End-to-end commercial factory + specialist fleet orchestrator.
+  // Enforces confined workspace roots, isolated sandbox clone, deterministic OS
+  // verification, atomic commit/rollback, work_order SSE events and audit ledger.
+  const buildV6Deps = (): V6PipelineDeps => ({
+    resolveModel: (agent: FleetAgent) => {
+      const options = brainInferenceOptions(agent.brainRole);
+      return {
+        model: resolveBrainModel(agent.brainRole, installedBrains),
+        numCtx: options.numCtx,
+        numPredict: options.numPredict,
+      };
+    },
+    audit: (entry) => {
+      recordAudit(entry.action, entry.target, entry.outcome, entry.detail);
+    },
+    onEvent: (event: V6PipelineEvent) => {
+      studioEvents.publish('work_order', event);
+    },
+  });
+
+  const openV6AbortScope = (res: Response): { signal: AbortSignal; dispose: () => void } => {
+    const controller = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) controller.abort(new Error('CLIENT_DISCONNECTED'));
+    };
+    res.on('close', onClose);
+    return {
+      signal: controller.signal,
+      dispose: () => res.off('close', onClose),
+    };
+  };
+  const sendV6Json = (res: Response, status: number, payload: unknown): void => {
+    if (res.writableEnded || res.destroyed) return;
+    res.status(status).json(payload);
+  };
+
+  app.post('/api/v6/execute-ticket', async (req, res) => {
+    const abortScope = openV6AbortScope(res);
+    try {
+      const body = req.body;
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        sendV6Json(res, 400, { code: 'INVALID_PAYLOAD', error: 'مطلوب كائن JSON صالح لتنفيذ التذكرة.' });
+        return;
+      }
+      const report = await executeV6Ticket({
+        blueprintId: body.blueprintId !== undefined ? String(body.blueprintId) : undefined,
+        brief: body.brief !== undefined ? String(body.brief) : undefined,
+        targetLang: body.targetLang !== undefined ? String(body.targetLang) : undefined,
+        workspaceDir: body.workspaceDir !== undefined ? String(body.workspaceDir) : undefined,
+        ticketId: body.ticketId !== undefined ? String(body.ticketId) : undefined,
+        plan: body.plan,
+        ticket: body.ticket,
+        allowedRoots: defaultCommercialWorkspaceRoots(),
+        signal: abortScope.signal,
+        dispatchTimeoutMs: body.dispatchTimeoutMs !== undefined ? Number(body.dispatchTimeoutMs) : undefined,
+        verificationTimeoutMs: body.verificationTimeoutMs !== undefined ? Number(body.verificationTimeoutMs) : undefined,
+        deps: buildV6Deps(),
+      });
+      sendV6Json(res, 200, { report });
+    } catch (err) {
+      const known =
+        err instanceof V6PipelineError ||
+        err instanceof BlueprintSecurityError ||
+        err instanceof FleetDispatchError;
+      sendV6Json(res, known ? 400 : 500, {
+        code: known ? (err as V6PipelineError | BlueprintSecurityError | FleetDispatchError).code : 'V6_EXECUTE_TICKET_FAILED',
+        error: err instanceof Error ? err.message : 'تعذر تنفيذ التذكرة عبر خط إنتاج v6.',
+      });
+    } finally {
+      abortScope.dispose();
+    }
+  });
+
+  app.post('/api/v6/execute-batch', async (req, res) => {
+    const abortScope = openV6AbortScope(res);
+    try {
+      const body = req.body;
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        sendV6Json(res, 400, { code: 'INVALID_PAYLOAD', error: 'مطلوب كائن JSON صالح لتنفيذ الدفعة.' });
+        return;
+      }
+      const report = await executeV6Batch({
+        blueprintId: body.blueprintId !== undefined ? String(body.blueprintId) : undefined,
+        brief: body.brief !== undefined ? String(body.brief) : undefined,
+        targetLang: body.targetLang !== undefined ? String(body.targetLang) : undefined,
+        workspaceDir: body.workspaceDir !== undefined ? String(body.workspaceDir) : undefined,
+        plan: body.plan,
+        allowedRoots: defaultCommercialWorkspaceRoots(),
+        signal: abortScope.signal,
+        dispatchTimeoutMs: body.dispatchTimeoutMs !== undefined ? Number(body.dispatchTimeoutMs) : undefined,
+        verificationTimeoutMs: body.verificationTimeoutMs !== undefined ? Number(body.verificationTimeoutMs) : undefined,
+        deps: buildV6Deps(),
+      });
+      sendV6Json(res, 200, { report });
+    } catch (err) {
+      const known =
+        err instanceof V6PipelineError ||
+        err instanceof BlueprintSecurityError ||
+        err instanceof FleetDispatchError;
+      sendV6Json(res, known ? 400 : 500, {
+        code: known ? (err as V6PipelineError | BlueprintSecurityError | FleetDispatchError).code : 'V6_EXECUTE_BATCH_FAILED',
+        error: err instanceof Error ? err.message : 'تعذر تنفيذ الدفعة عبر خط إنتاج v6.',
+      });
+    } finally {
+      abortScope.dispose();
+    }
   });
 
   // 2. Projects CRUD & Pipeline

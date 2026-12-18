@@ -3,6 +3,7 @@ import net from 'node:net';
 import path from 'node:path';
 import type { ChildProcess } from 'node:child_process';
 import { spawnIsolated } from './os_sandbox';
+import { killProcessTree } from './runtime/resilience_guard';
 import type { ProjectRecord } from './types';
 import { materializeWorkspaceFiles } from './verifier';
 
@@ -120,7 +121,12 @@ export async function startSandboxProcess(
   const baseUrl = `http://127.0.0.1:${port}`;
 
   // No unisolated path: spawnIsolated fails closed with SANDBOX_UNAVAILABLE.
-  const isolated = await spawnIsolated(spec.cmd, spec.args, resolvedRoot, buildSandboxEnv(port));
+  // Live preview must stay reachable on host loopback, so Linux bwrap and
+  // macOS Seatbelt both run in explicit host network mode; filesystem and
+  // PID/IPC/UTS confinement is still enforced.
+  const isolated = await spawnIsolated(spec.cmd, spec.args, resolvedRoot, buildSandboxEnv(port), {
+    network: 'host',
+  });
 
   const entry: RunningSandbox = {
     projectId: project.id,
@@ -129,7 +135,7 @@ export async function startSandboxProcess(
     cmdLabel: spec.label,
     startedAt: new Date().toISOString(),
     logs: [
-      `[Live OS Sandbox · Job Object pid ${isolated.pid}] بدء التشغيل المعزول: ${spec.label} على ${baseUrl}`,
+      `[Live OS Sandbox · pid ${isolated.pid}] بدء التشغيل المعزول: ${spec.label} على ${baseUrl}`,
     ],
     supervisor: isolated.supervisor,
     isolatedPid: isolated.pid,
@@ -203,12 +209,24 @@ export async function stopSandboxProcess(projectId: number): Promise<void> {
   if (!existing) return;
   activeSandboxes.delete(projectId);
   clearInterval(existing.pump);
+  const pids = new Set<number>();
+  if (existing.supervisor.pid && existing.supervisor.pid > 0) pids.add(existing.supervisor.pid);
+  if (existing.isolatedPid > 0) pids.add(existing.isolatedPid);
   try {
-    // Closing the supervisor closes the Job Object; KILL_ON_JOB_CLOSE
-    // terminates the server child and all of its descendants.
+    // Closing the supervisor closes the Job Object (KILL_ON_JOB_CLOSE) on
+    // Windows and kills the wrapper process group on Linux/macOS.
     existing.supervisor.kill('SIGKILL');
   } catch {
     // process may have exited already
+  }
+  // Belt-and-braces tree termination for both platforms; failures are ignored
+  // because the process may already be gone when the Job closes.
+  for (const pid of pids) {
+    try {
+      await killProcessTree(pid);
+    } catch {
+      // best-effort cleanup after the supervisor kill
+    }
   }
   await new Promise((r) => setTimeout(r, 150));
   fs.rmSync(existing.tempDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });

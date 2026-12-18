@@ -11,8 +11,8 @@ sh scripts/bootstrap.sh --pull-models    # يسحب النماذج صراحةً 
 npm install
 cp .env.example .env.local   # أضف GEMINI_API_KEY اختيارياً للتوليد السحابي
 npm run dev                  # http://127.0.0.1:3000
-npm test                     # 154 اختبار وحدة/تكامل
-npm run test:e2e             # 14 اختبار متصفح حقيقية (Playwright)
+npm test                     # 205 اختبار وحدة/تكامل
+npm run test:e2e             # 16 اختبار متصفح حقيقية (Playwright)
 npm run check                # lint + test + secrets + doctor
 ```
 
@@ -251,9 +251,64 @@ curl -X POST http://localhost:3000/api/re/decode-frame \
 
 Inspection is strictly defensive/interoperability-oriented: canonical path guards, 32 MiB cap, real ELF/PE/Mach-O/Android boot/GPT/GGUF header parsing, Shannon entropy windows, offset-tagged strings, CRC-16 frame decoding, SHA-256 cache reuse and audit-ledger records. No payload generation or DRM bypass.
 
+## v6 Commercial factory (Part 1)
+
+Eight runnable commercial starter blueprints ship as deterministic `String.raw` templates, materialized to disk with a SHA-256 `manifest.json` under a confined-path guard. The proposal engine prices projects in `EGP`, `USD` or `SAR` with transparent urgency multipliers, and the micro-ticket decomposer splits a brief into four ordered phases of 1-to-3-file slices that execute sequentially through `local_synthesis` → `llama-bridge.generate()` (fail-closed, no cloud fallback).
+
+```bash
+curl http://localhost:3000/api/commercial/blueprints
+curl -X POST http://localhost:3000/api/commercial/proposal \
+  -H 'Content-Type: application/json' \
+  -d '{"clientName":"Acme","projectTitle":"Inventory Portal","rawBrief":"متجر إلكتروني مع لوحة إدارة ومدفوعات","blueprintId":"ecommerce-inventory-sync","currency":"EGP","urgency":"standard"}'
+curl -X POST http://localhost:3000/api/commercial/build \
+  -H 'Content-Type: application/json' \
+  -d '{"blueprintId":"ecommerce-inventory-sync","brief":"لوحة إدارة مخزون","projectName":"Inventory Portal","clientName":"Acme"}'
+```
+
+- `GET /api/commercial/blueprints` — the eight blueprint entries with metadata and capabilities.
+- `POST /api/commercial/proposal` — bilingual Arabic/English Markdown plus structured pricing JSON, recorded in `audit_ledger` (`commercial.proposal`).
+- `POST /api/commercial/build` — materializes the blueprint inside `data/workspaces/commercial/`, runs the micro-ticket DAG and returns `{ materialization, plan, execution }`; every stage publishes `work_order` on SSE and writes a `commercial.build` ledger entry. `autoRun: true` opts into the local synthesis boundary.
+
+## v6 Specialist Programmer Fleet (Part 2)
+
+The **أوامر الشركة** tab includes a bilingual fleet panel backed by four endpoints. The roster covers 25 specialists bound to real departments and brain roles (24 implementable + `software-architect` advisory-only); the capability matrix spans 40 languages, 17 algorithm families, 16 data structures, 15 math domains, 8 data formats and all 18 ecosystems.
+
+```bash
+curl http://localhost:3000/api/fleet/agents
+curl http://localhost:3000/api/fleet/capabilities
+curl -X POST http://localhost:3000/api/fleet/route \
+  -H 'Content-Type: application/json' \
+  -d '{"mission":"ابنِ نموذج تعلم آلي لتصنيف النصوص باستخدام Python مع تقييم على بيانات محجوزة","reportLanguage":"ar"}'
+# ثم استخدم الخطة الناتجة في:
+curl -X POST http://localhost:3000/api/fleet/dispatch \
+  -H 'Content-Type: application/json' \
+  -d '{"plan":{...},"mode":"advisory"}'
+```
+
+- `GET /api/fleet/agents` / `GET /api/fleet/capabilities` — deterministic roster, coverage and catalog consistency (`catalogIssues: []`).
+- `POST /api/fleet/route` — deterministic Arabic/English router (diacritics/tatweel normalisation, language detection from text and file hints, SHA-256 plan id, bounded stage prompts ≤ 6000 chars). Same input → identical plan.
+- `POST /api/fleet/dispatch` — grounded, rate-limited dispatcher. `advisory` returns strict JSON and verifies every file/line citation against real files without writing or executing; `implement` requires an allowed workspace and explicit target files, enforces strict JSON, placeholder/secret/dangerous-pattern/syntax/import/symbol gates, and writes atomically only after all stages pass. All inference goes through `local_synthesis` → `llama-bridge` with timeouts and AbortSignal; failures close with explicit codes. `verificationRan` is always `false` because the dispatcher does not run project test suites, and the panel states this explicitly. Throwing `onEvent`, `audit` or `onPhase` observers are isolated and cannot alter the authoritative report or partial writes.
+
+## v6 End-to-End Orchestrator (Part 3)
+
+`src/lib/orchestrator/v6_pipeline.ts` links the commercial factory (Part 1) to the specialist fleet (Part 2) in a fail-closed loop. Both endpoints are rate-limited, validate the real workspace inside allowed roots before any blueprint/ticket/model work, validate supplied plans fail-closed (allowed/unique phases, every ticket assigned once to its own phase, phase `fileCount` equals unique ticket files, and `dependsOn` only referencing earlier non-self tickets), clone the workspace into an isolated directory under `os.tmpdir()` (symlinks/junctions rejected, canonical `realpath` confinement), dispatch each micro-ticket in `implement` mode via `local_synthesis` → `llama-bridge` with zero cloud fallback, run **real deterministic OS verification** (TypeScript `tsc --noEmit` + `node:test`, Python `py_compile` + `unittest`, C/C++ syntax/compile/run with the blueprint's own compiler, JSON parse), and atomically commit accepted files with byte-snapshot rollback on any failure. Verification enforces an overall wall-clock deadline mapped precisely to `VERIFICATION_TIMEOUT`, distinguishes caller aborts as `ABORTED`, rejects symlinks at every path segment, kills the full process tree on cancellation, and reports explicit `NO_TESTS_RAN`/`VERIFICATION_TOOL_MISSING`/syntax failures. Client disconnects on both HTTP routes propagate an `AbortSignal`; aborts before dispatch, verification or commit roll back atomically with `ABORTED` and write nothing. SSE/audit observers are isolated, and audit outcomes embed compact per-step verification evidence (exit code, signal, duration, truncation, error code).
+
+```bash
+curl -X POST http://localhost:3000/api/v6/execute-ticket \
+  -H 'Content-Type: application/json' \
+  -d '{"blueprintId":"web-saas-rbac","workspaceDir":"data/workspaces/commercial/web-saas-rbac","ticketId":"T2.1"}'
+curl -X POST http://localhost:3000/api/v6/execute-batch \
+  -H 'Content-Type: application/json' \
+  -d '{"blueprintId":"web-saas-rbac","workspaceDir":"data/workspaces/commercial/web-saas-rbac"}'
+```
+
+- `POST /api/v6/execute-ticket` — executes one ticket end-to-end. Progress events `v6.ticket_progress`, `v6.ticket_complete` and `v6.batch_complete` are published on the `work_order` SSE topic; every phase (`v6.route`, `v6.local_generation`, `v6.security_syntax_gates`, `v6.verification`, `v6.accept`/`v6.rollback`, `v6.ticket_complete`) is recorded in the audit ledger with compact verification-step evidence. `verificationRan` is `true` only after real verification passes and the files are committed. Client disconnect aborts in-flight work and rolls back atomically; an exceeded overall verification deadline closes with `VERIFICATION_TIMEOUT` while caller cancellation closes with `ABORTED`.
+- `POST /api/v6/execute-batch` — decomposes the blueprint, validates every ticket's target files and routing up front, then executes sequentially and stops on the first failed ticket or caller abort while keeping previously accepted commits; the failing ticket is rolled back atomically and an abort between tickets reports `ABORTED`.
+- The **أوامر الشركة** tab includes the `enterprise-v6` panel with a live per-ticket progress bar (`routing → local_generation → security_syntax_gates → deterministic_verification → accept/rollback`), bilingual Arabic/English labels and fail-closed client errors.
+
 ## Verification & integrity policy
 
-- `npm test` runs **every** unit/integration test file under `src/lib/*.test.ts` (33 files, 154 cases). Browser tests are separate: `npm run test:e2e` (14 cases, including the v5 bilingual RE lab). It is the
+- `npm test` runs **every** unit/integration test file under `src/lib/*.test.ts` (36 files, 205 cases, including real Python/C v6 verification, abort/timeout semantics, plan DAG validation, observer isolation and symlink/junction rejection). Browser tests are separate: `npm run test:e2e` (16 cases, including the v5 bilingual RE lab, the v6 fleet panel and the v6 pipeline validation/panel flow). It is the
   canonical check; `npm run lint` / `npx tsc --noEmit` must also pass with zero errors.
 - Verification reports count **only tests the OS runner actually executed**. When no test
   suite exists in a generated project, the report says so explicitly instead of inventing

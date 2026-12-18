@@ -330,3 +330,193 @@ test('صيانة مستودع قائم: تدقيق حقيقي ورفض مسار 
     fs.rmSync(repo, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }
 });
+
+test('فرقة المتخصصين البرمجيين: توجيه حتمي، تحقق صريح، ولوحة ثنائية اللغة تفشل مغلقة', async ({ page, request }) => {
+  // 1. Deterministic roster and capability endpoints.
+  const agentsRes = await request.get('/api/fleet/agents');
+  expect(agentsRes.ok()).toBeTruthy();
+  const agentsBody = await agentsRes.json();
+  expect(agentsBody.contract).toBe('genesis-omega/fleet/v1');
+  expect(agentsBody.total).toBe(25);
+  expect(agentsBody.agents).toHaveLength(25);
+  expect(agentsBody.agents.filter((agent: { canImplement: boolean }) => agent.canImplement)).toHaveLength(24);
+  const architect = agentsBody.agents.find((agent: { id: string }) => agent.id === 'software-architect');
+  expect(architect?.canImplement).toBe(false);
+
+  const capsRes = await request.get('/api/fleet/capabilities');
+  expect(capsRes.ok()).toBeTruthy();
+  const caps = await capsRes.json();
+  expect(caps.stats).toEqual({
+    languageCount: 40,
+    algorithmFamilyCount: 17,
+    dataStructureCount: 16,
+    mathDomainCount: 15,
+    dataFormatCount: 8,
+  });
+  expect(caps.catalogIssues).toEqual([]);
+  expect(caps.coverage.uncoveredLanguages).toEqual([]);
+  expect(caps.coverage.unmappedEcosystems).toEqual([]);
+
+  // 2. Arabic mission routes deterministically with bounded prompts.
+  const mission = 'ابنِ نموذج تعلم آلي لتصنيف النصوص باستخدام Python مع تقييم على بيانات محجوزة';
+  const routePayload = { mission, reportLanguage: 'ar' };
+  const routeRes = await request.post('/api/fleet/route', { data: routePayload });
+  expect(routeRes.ok()).toBeTruthy();
+  const routeBody = await routeRes.json();
+  expect(routeBody.plan.contract).toBe('genesis-omega/fleet/v1');
+  expect(routeBody.plan.squad[0].agentId).toBe('ai-ml-engineer');
+  expect(routeBody.plan.detectedLanguages).toContain('python');
+  expect(routeBody.plan.reportLanguage).toBe('ar');
+  expect(routeBody.plan.maxPromptChars).toBe(6000);
+  expect(routeBody.plan.stages.length).toBeGreaterThanOrEqual(1);
+  for (const stage of routeBody.plan.stages) {
+    expect(stage.promptChars).toBeLessThanOrEqual(6000);
+  }
+  const routeAgain = await (await request.post('/api/fleet/route', { data: routePayload })).json();
+  expect(routeAgain.plan.id).toBe(routeBody.plan.id);
+
+  // 3. Validation failures are explicit and fail closed without any model call.
+  const emptyRes = await request.post('/api/fleet/route', { data: { mission: '   ' } });
+  expect(emptyRes.status()).toBe(400);
+  expect((await emptyRes.json()).code).toBe('EMPTY_MISSION');
+
+  const invalidPlanRes = await request.post('/api/fleet/dispatch', { data: {} });
+  expect(invalidPlanRes.status()).toBe(400);
+  expect((await invalidPlanRes.json()).code).toBe('INVALID_PLAN');
+
+  const noWorkspaceRes = await request.post('/api/fleet/dispatch', {
+    data: { plan: routeBody.plan, mode: 'implement', targetFiles: ['model.py'] },
+  });
+  expect(noWorkspaceRes.status()).toBe(400);
+  expect((await noWorkspaceRes.json()).code).toBe('WORKSPACE_REQUIRED');
+
+  // 4. Bilingual panel: capabilities, roster, routing and fail-closed dispatch.
+  await page.goto('/');
+  await page.getByRole('button', { name: 'أوامر الشركة' }).click();
+  const fleet = page.getByTestId('enterprise-fleet');
+  await expect(fleet).toBeVisible();
+  await expect(fleet).toContainText('فرقة المتخصصين البرمجيين');
+  const capabilities = page.getByTestId('fleet-capabilities');
+  await expect(capabilities).toContainText('اللغات: 40');
+  await expect(capabilities).toContainText('الفهرس متسق (0 مشاكل)');
+  const agentList = page.getByTestId('fleet-agent-list');
+  await expect(agentList).toContainText('مهندس الذكاء الاصطناعي والتعلم الآلي');
+  await expect(agentList).toContainText('استشاري فقط');
+  await expect(page.getByTestId('fleet-plan-empty')).toBeVisible();
+  await expect(page.getByTestId('fleet-report-empty')).toBeVisible();
+
+  await page.getByTestId('fleet-mission-input').fill(mission);
+  await page.getByTestId('fleet-route-button').click();
+  const planPanel = page.getByTestId('fleet-plan');
+  await expect(planPanel).toBeVisible();
+  await expect(planPanel).toContainText(routeBody.plan.id);
+  await expect(planPanel).toContainText('مهندس الذكاء الاصطناعي والتعلم الآلي');
+  await expect(planPanel).toContainText('python');
+
+  await page.getByTestId('fleet-mode-select').selectOption('implement');
+  await page.getByTestId('fleet-dispatch-button').click();
+  await expect(page.getByTestId('fleet-error')).toContainText('أدخل مساحة عمل آمنة لوضع التنفيذ.');
+  await expect(page.getByTestId('fleet-report-empty')).toBeVisible();
+
+  // 5. English toggle renders the fleet in English.
+  await page.getByRole('button', { name: 'English' }).click();
+  await expect(fleet).toContainText('Specialist Programmer Fleet');
+  await expect(page.getByTestId('fleet-route-button')).toContainText('Route mission to squad');
+  await expect(page.getByTestId('fleet-dispatch-button')).toContainText('Dispatch via local model');
+  await expect(agentList).toContainText('AI/ML Engineer');
+});
+
+test('خط أنابيب v6: ربط المصنع التجاري بالفرقة، تحقق صريح، وفشل مغلق بلا استدعاء نموذج', async ({ page, request }) => {
+  // 1. Commercial blueprints endpoint remains deterministic and complete.
+  const blueprintsRes = await request.get('/api/commercial/blueprints');
+  expect(blueprintsRes.ok()).toBeTruthy();
+  const blueprintsBody = await blueprintsRes.json();
+  expect(blueprintsBody.total).toBe(8);
+  const blueprintIds = blueprintsBody.blueprints.map((item: { id: string }) => item.id);
+  expect(blueprintIds).toContain('web-saas-rbac');
+  expect(blueprintIds).toContain('desktop-pos-repair-suite');
+  expect(blueprintIds).toContain('embedded-mcu-firmware');
+
+  // 2. Validation and path guards fail closed before any model invocation.
+  const invalidPayloadRes = await request.post('/api/v6/execute-ticket', { data: [] });
+  expect(invalidPayloadRes.status()).toBe(400);
+  expect((await invalidPayloadRes.json()).code).toBe('INVALID_PAYLOAD');
+
+  const noWorkspaceRes = await request.post('/api/v6/execute-ticket', {
+    data: { blueprintId: 'web-saas-rbac', ticketId: 'T1.1' },
+  });
+  expect(noWorkspaceRes.status()).toBe(400);
+  expect((await noWorkspaceRes.json()).code).toBe('WORKSPACE_REQUIRED');
+
+  const unsafePathRes = await request.post('/api/v6/execute-ticket', {
+    data: { blueprintId: 'web-saas-rbac', ticketId: 'T1.1', workspaceDir: 'C:\\Windows\\System32' },
+  });
+  expect(unsafePathRes.status()).toBe(400);
+  expect(['UNSAFE_PATH', 'PATH_ESCAPE']).toContain((await unsafePathRes.json()).code);
+
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-v6-e2e-'));
+  try {
+    const emptyWorkspace = path.join(tempRoot, 'empty-workspace');
+    fs.mkdirSync(emptyWorkspace, { recursive: true });
+
+    const unknownBlueprintRes = await request.post('/api/v6/execute-ticket', {
+      data: { blueprintId: 'does-not-exist', ticketId: 'T1.1', workspaceDir: emptyWorkspace },
+    });
+    expect(unknownBlueprintRes.status()).toBe(400);
+    expect((await unknownBlueprintRes.json()).code).toBe('UNKNOWN_BLUEPRINT');
+
+    const invalidTicketRes = await request.post('/api/v6/execute-ticket', {
+      data: { blueprintId: 'web-saas-rbac', ticketId: 'T9.9', workspaceDir: emptyWorkspace },
+    });
+    expect(invalidTicketRes.status()).toBe(400);
+    expect((await invalidTicketRes.json()).code).toBe('INVALID_TICKET');
+
+    const missingTargetRes = await request.post('/api/v6/execute-ticket', {
+      data: { blueprintId: 'web-saas-rbac', ticketId: 'T1.1', workspaceDir: emptyWorkspace },
+    });
+    expect(missingTargetRes.status()).toBe(400);
+    expect((await missingTargetRes.json()).code).toBe('MISSING_TARGET_FILE');
+
+    const invalidPlanRes = await request.post('/api/v6/execute-batch', {
+      data: { blueprintId: 'web-saas-rbac', plan: {}, workspaceDir: emptyWorkspace },
+    });
+    expect(invalidPlanRes.status()).toBe(400);
+    expect((await invalidPlanRes.json()).code).toBe('INVALID_PLAN');
+
+    const batchMissingRes = await request.post('/api/v6/execute-batch', {
+      data: { blueprintId: 'web-saas-rbac', workspaceDir: emptyWorkspace },
+    });
+    expect(batchMissingRes.status()).toBe(400);
+    expect((await batchMissingRes.json()).code).toBe('MISSING_TARGET_FILE');
+
+    // 3. Bilingual panel: select, validation errors, no fake progress/report.
+    await page.goto('/');
+    await page.getByRole('button', { name: 'أوامر الشركة' }).click();
+    const panel = page.getByTestId('enterprise-v6');
+    await expect(panel).toBeVisible();
+    await expect(panel).toContainText('تنفيذ المصنع التجاري عبر الفرقة (v6)');
+    await expect(page.getByTestId('v6-blueprint-select')).toBeVisible();
+    await expect(page.getByTestId('v6-report-empty')).toBeVisible();
+    await expect(page.getByTestId('v6-progress')).toHaveCount(0);
+
+    await page.getByTestId('v6-execute-ticket-button').click();
+    await expect(page.getByTestId('v6-error')).toContainText('أدخل مساحة عمل آمنة لوضع التنفيذ.');
+    await expect(page.getByTestId('v6-report-empty')).toBeVisible();
+
+    await page.getByTestId('v6-workspace-input').fill(emptyWorkspace);
+    await page.getByTestId('v6-ticket-input').fill('T1.1');
+    await page.getByTestId('v6-execute-ticket-button').click();
+    await expect(page.getByTestId('v6-error')).toContainText('MISSING_TARGET_FILE');
+    await expect(page.getByTestId('v6-report-empty')).toBeVisible();
+    await expect(page.getByTestId('v6-progress')).toHaveCount(0);
+
+    // 4. English toggle translates the v6 pipeline controls and labels.
+    await page.getByRole('button', { name: 'English' }).click();
+    await expect(panel).toContainText('Commercial Factory × Fleet Execution (v6)');
+    await expect(page.getByTestId('v6-blueprint-select')).toHaveAttribute('aria-label', 'Commercial blueprint');
+    await expect(page.getByTestId('v6-execute-ticket-button')).toContainText('Execute ticket');
+    await expect(page.getByTestId('v6-execute-batch-button')).toContainText('Execute full batch');
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});

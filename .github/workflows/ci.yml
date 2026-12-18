@@ -19,10 +19,20 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
+      - name: Install and verify bubblewrap (bwrap)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          bwrap --version
+          echo "apparmor_restrict_unprivileged_userns=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo n/a)"
+          bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --unshare-net --unshare-pid --unshare-ipc --unshare-uts --die-with-parent -- /bin/true
+
       - name: Type check
         run: npm run lint
 
       - name: Full test suite
+        env:
+          OMEGA_REQUIRE_SANDBOX_E2E: '1'
         run: npm test
 
       - name: Operational doctor (host-only gates reported as skipped)
@@ -30,3 +40,26 @@ jobs:
 
       - name: Production build
         run: npm run build
+
+  verify-macos-sandbox:
+    runs-on: macos-latest
+    env:
+      OMEGA_REQUIRE_SANDBOX_E2E: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Verify sandbox-exec availability
+        run: |
+          command -v sandbox-exec
+          sandbox-exec -p '(version 1)(deny default)(allow process*)(allow signal (target self))(allow sysctl-read)(allow mach-lookup)(allow file-read*)' /usr/bin/true
+
+      - name: Run macOS sandbox e2e and integration tests
+        run: npx tsx --test src/lib/os_sandbox.test.ts src/lib/omega.test.ts

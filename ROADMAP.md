@@ -235,7 +235,7 @@ npm run lint && npm test
 
 **قاعدة:** لا تُبدأ خطوة قبل أن يمر `npm run check` ويُحدَّث `INVENTORY.md` والالتزام في نفس الجلسة. Docker و24 نطاقاً ونشر سحابي مؤجلة بقرار في `DECISIONS.md` و`BACKLOG.md`.
 
-## 14. الخريطة الكاملة والحقيقية بعد الإصلاحات
+## 14. الخريطة الكاملة والحقيقية بعد الإصلاحات (لقطة تاريخية عند إغلاق v5.0)
 
 ### 14.1 حالة المراحل
 
@@ -313,6 +313,9 @@ npm run restore -- <dir> --yes → RESTORE_OK
 | v3 الجزء 2 — تلوث، سجل مشفّر، pair-programmer، واجهات v3 | ✅ منجزة | `security/taint_scanner.ts` · `security/audit_ledger.ts` · مسارات `/api/security/*` · لوحات Enterprise v3 + 4 اختبارات |
 | v4.0 — عقول omega، تثبيت هلوسة، كاش SHA-256، مرونة، قياسات | ✅ منجزة | `models/brains/Modelfile.*` · `anti_hallucination.ts` · `runtime/fast_cache.ts` · `runtime/resilience_guard.ts` · `/api/runtime/metrics` + 8 اختبارات |
 | v5.0 — 7 أقسام R&D عميقة، معمارية 3 طبقات، مختبر هندسة عكسية | ✅ منجزة | `deep_tech_divisions.ts` · `re_lab/binary_inspector.ts` · `/api/enterprise/deep-tech` · `/api/re/*` + 8 اختبارات |
+| v6 الجزء 1 — المصنع التجاري: 8 مخططات، تفكيك مايكر، تسعير ثلاثي العملات | ✅ منجزة | `commercial/blueprint_factory.ts` · `blueprint_sources.ts` · `decomposer.ts` · `proposal_engine.ts` · `/api/commercial/*` + 16 اختباراً |
+| v6 الجزء 2 — فرقة المتخصصين البرمجيين ثنائية اللغة والموزّع المُحكم | ✅ منجزة | `fleet/capability_matrix.ts` · `agent_roster.ts` · `router.ts` · `dispatcher.ts` · `/api/fleet/*` · لوحة `EnterpriseView` + 23 اختباراً (بعد عزل المراقبين) + E2E خامس عشر |
+| v6 الجزء 3 — المنسّق الكامل: تفكيك → توجيه → تنفيذ معزول → تحقق OS → اعتماد/تراجع ذري | ✅ منجزة | `orchestrator/v6_pipeline.ts` · `verification.ts` · `/api/v6/execute-ticket` · `/api/v6/execute-batch` · لوحة `enterprise-v6` + 12 اختباراً (تحصين الإلغاء/المهلة/شجرة العمليات/DAG/عزل المراقبين) + E2E سادس عشر |
 
 **ما أُنجز فعلياً في المرحلة 1:**
 - 4 ملفات عقول (`architect`, `coder`, `healer`, `auditor`) ببارامترات حتمية (temperature 0.05–0.25، num_ctx 4096–8192) وعقود نظام، مع اختيار نموذج Ollama مثبّت فقط — لا معرّف سحابي واحد.
@@ -375,9 +378,33 @@ npm run restore -- <dir> --yes → RESTORE_OK
 - 8 اختبارات فاحص + اختبار صوت v5 + E2E رابع عشر، و`npm test` → 154/154، E2E → 14/14.
 - مشروع تطبيقي حقيقي: `projects/industrial-digital-twin/` — توأم رقمي صناعي بثلاث طبقات (C++17/Python/HMI) يُبنى ويُختبر بـ g++ وpython3 على OS، مع 5 اختبارات نظام فعلية.
 
-**التالي:** اكتملت v5.0 — لا مرحلة تالية؛ أي عمل جديد يُسجَّل أولاً في `BACKLOG.md` بقرار وتاريخ.
+**ما أُنجز فعلياً في v6 الجزء 1 (المصنع التجاري):**
+- `commercial/blueprint_sources.ts` و`blueprint_factory.ts`: 8 مخططات تجارية كاملة قابلة للتشغيل (`web-saas-rbac`، `desktop-pos-repair-suite`، `hardware-serial-protocol-lab`، `embedded-mcu-firmware`، `cybersec-audit-toolkit`، `local-ai-automation-agent`، `ecommerce-inventory-sync`، `mobile-offline-sync-backend`) كقوالب `String.raw` مع تجسيد حقيقي، `manifest.json` بتجزئة SHA-256، حارس مسار مقيّد (`assertSafeCommercialTarget`) يرفض `..` وجذور النظام ومحركات الأقراص النسبية والروابط الرمزية، وتطهير بيئة العمليات الفرعية.
+- `commercial/decomposer.ts`: تفكيك حتمي للمهمة إلى 4 مراحل وشرائح مايكر (1–3 ملفات للشريحة) وترتيب DAG، تنفيذ متسلسل عبر `local_synthesis` → `llama-bridge.generate()` مع بوابات صياغة/استيراد ورموز وفشل مغلق بلا سحابة.
+- `commercial/proposal_engine.ts`: تسعير حتمي شفاف بثلاث عملات (EGP/USD/SAR) مع معاملات استعجال ومخاطر ونسب مراحل، وعرض Markdown ثنائي اللغة + JSON مُهيكل، وقيد `commercial.proposal` في `audit_ledger`.
+- مسارات `GET /api/commercial/blueprints` و`POST /api/commercial/proposal` و`POST /api/commercial/build`، و16 اختباراً حقيقياً في `commercial/commercial_core.test.ts` (المجموع 170 اختباراً آنذاك).
+
+**ما أُنجز فعلياً في v6 الجزء 2 (فرقة المتخصصين البرمجيين):**
+- `fleet/capability_matrix.ts`: مصفوفة قدرات نقية — 40 لغة، 17 عائلة خوارزميات، 16 بنية بيانات، 15 مجال رياضيات بمعادلات، 8 صيغ بيانات، وخريطة كل البيئات الـ18 إلى لغات الفرقة.
+- `fleet/agent_roster.ts`: 25 متخصصاً برمجياً ثنائي اللغة (24 منفّذ + `software-architect` استشاري فقط) يغطون الأقسام العشرة وأدوار العقول الأربعة، مع مهارات وأساليب وتسليمات وبوابات تحقق وقواعد مانعة للهلوسة عالمية وخاصة، وتحقّق بنيوي `fleetCatalogIssues()` يعيد `[]` وتغطية كاملة.
+- `fleet/router.ts`: موجّه حتمي عربي/إنجليزي بتطبيع التشكيل/التطويل، كشف اللغات من النص والامتدادات، تنقيط كلمات/لغات وترتيب حتمي، خطة بمعرّف SHA-256 (`fleet-<16hex>`) وبرومبتات مراحل محدودة ≤6000 حرف ومخطط JSON صارم، وأخطاء صريحة (`EMPTY_MISSION`/`UNKNOWN_AGENT`).
+- `fleet/dispatcher.ts`: موزّع مُحكم عبر `local_synthesis` فقط مع مهلة وAbortSignal؛ `advisory` يتحقق من صحة الاقتباسات مقابل ملفات حقيقية ويرفض الهلوسة/الأسطر خارج النطاق/المسارات غير الآمنة بلا كتابة أو تنفيذ؛ `implement` يفرض مساحة عمل آمنة وملفات هدف صريحة، JSON صارم، منع العناصر النائبة والأسرار والأنماط الخطرة، بوابة صياغة، وتحقق استيراد/رموز، ثم كتابة ذرّية بعد نجاح كل المراحل، مع `verificationRan:false` صريحاً.
+- مسارات `GET /api/fleet/agents` و`GET /api/fleet/capabilities` و`POST /api/fleet/route` و`POST /api/fleet/dispatch` (الأخير محدود المعدل ويبث `work_order`)، و23 اختباراً في `fleet/fleet.test.ts` (منها عزل المراقبين الراميين `onEvent`/`audit`/`onPhase` في الوضعين advisory وimplement).
+- لوحة «فرقة المتخصصين البرمجيين» في `EnterpriseView.tsx` (عرض القدرات والمتخصصين، نموذج التوجيه، عرض الخطة والفرقة والمراحل، التوزيع الاستشاري/التنفيذ مع فشل مغلق في الواجهة عند غياب مساحة العمل أو ملفات الهدف) و73 مفتاح ترجمة جديداً (المجموع 609 مفاتيح).
+- E2E خامس عشر يتحقق من حتمية `/api/fleet/route` وثوابت `/api/fleet/agents` و`/api/fleet/capabilities` وأخطاء `EMPTY_MISSION`/`INVALID_PLAN`/`WORKSPACE_REQUIRED`، ولوحة الفرقة بالعربية والإنجليزية دون استدعاء نموذج حقيقي. `npm test` → 192/192، `npm run test:e2e` → 15/15، `npm run check` → `SECRETS_OK findings=0 scanned=168` و`critical 9/9`.
+
+**ما أُنجز فعلياً في v6 الجزء 3 (المنسّق الكامل — End-to-End Autonomous Execution Loop):**
+- `orchestrator/v6_pipeline.ts`: يربط تفكيك المخطط التجاري بتوجيه حتمي عبر `router.ts` ثم توزيع `dispatcher.ts` في وضع `implement` داخل نسخة عمل معزولة تحت `os.tmpdir()` (رفض الروابط الرمزية وحارس `realpath` للمساحة والهدف والنسخة والاعتماد والتراجع)، مع تحقق مسبق من مساحة العمل الحقيقية والمخطط والخطة والتذكرة وملفات الهدف قبل أي استدعاء نموذج. كل مرحلة تُسجَّل في `audit_ledger` وتُبثّ على `work_order`: `v6.route` → `v6.local_generation` → `v6.security_syntax_gates` → `v6.verification` → `v6.accept` أو `v6.rollback` → `v6.ticket_complete`.
+- `orchestrator/verification.ts`: محقق OS حتمي بعمليات فرعية بلا shell وبيئة معقّمة ومهلة اختيارية وإلغاء وسقف مخرجات: `tsc --noEmit` + `node:test` لـ TypeScript، `py_compile` + `unittest` لبايثون، فحص/ترجمة/تشغيل لـ C/C++، و`JSON.parse` للأهداف JSON؛ يرفض الأوامر غير المسموحة ويفشل مغلقاً عند غياب الأدوات أو عدم تشغيل اختبارات.
+- الاعتماد ذري بلقطات بايتات واحتياطي مؤقت + إعادة تسمية؛ أي فشل بوابة أو تحقق يستعيد النسخ الأصلية بالكامل ويُبقي `verificationRan:false`، ولا يصبح `true` إلا بعد نجاح التحقق الفعلي واكتمال الاعتماد. التنفيذ الدفعي يتوقف عند أول تذكرة فاشلة مع الإبقاء على الاعتمادات السابقة.
+- مسارات `POST /api/v6/execute-ticket` و`POST /api/v6/execute-batch` في `server.ts` ضمن محدود المعدل، مع تمرير `onEvent`/`audit`/`resolveModel` عبر `brainInferenceOptions` و`resolveBrainModel` و`local_synthesis` → `llama-bridge` فقط (صفر سقوط سحابي)، وأخطاء التحقق المسبق 400 برمز صريح وأخطاء البوابات تقرير 200 بـ `passed:false`.
+- لوحة `enterprise-v6` في `EnterpriseView.tsx`: اختيار المخطط، موجز اختياري، مساحة عمل، معرّف تذكرة اختياري، زرّا تنفيذ تذكرة/دفعة، وأشرطة تقدم حية لكل تذكرة (`routing → local_generation → security_syntax_gates → deterministic_verification → accept/rollback`) مع تقرير نهائي وأخطاء عربية/إنجليزية؛ 23 مفتاح ترجمة جديداً (المجموع 632).
+- **تحصين دقيق إضافي (2026-12-17):** رُبط قطع اتصال العميل في مساري v6 بـ `AbortSignal` يصل إلى المنسّق فيتراجع كاملاً بـ `ABORTED` قبل التوزيع/بعد النسخ/قبل التحقق/قبل الاعتماد، والدفعة تتوقف بين التذاكر وتُبلّغ `ABORTED` إن لم تبدأ التالية، ولا تُرسل استجابة على اتصال مغلق. أضيفت مهلة كلية داخلية للتحقق تميّز `VERIFICATION_TIMEOUT` عن `ABORTED` وتقتل شجرة العملية عبر `killProcessTree` (مجموعة عمليات POSIX / `taskkill /T` مع مهلة أمان)، مع رفض `symlink` في كل مقطع مسار وحصر `realpath` القانوني واستخدام مترجم المخطط في فحص C. صار تحليل الخطة يفرض صلاحية المراحل وفرادتها وتغطية التذاكر وتطابق `fileCount` واعتماديات DAG السابقة فقط، وعُزلت استثناءات مراقبي SSE/التدقيق/المراحل في المنسّق والموزّع والدفعة، وأُضيف دليل خطوات التحقق إلى نتائج التدقيق وبادئة `omega-v6-sandbox-` إلى التنظيف.
+- 12 اختباراً في `orchestrator/v6_pipeline.test.ts` (TypeScript/Python/C حقيقيون باعتماد ذري، اعتماد متعدد الملفات مع مراقبين راميين، إلغاء قبل التوزيع/الاعتماد، مهلة كلية، تصنيف أخطاء تحقق ورفض symlink، رفض DAG/مراحل وjunction، تخطي التحقق وفشل مغلق، شروط مسبقة/محلل أوامر) و23 اختباراً للفرقة، وE2E سادس عشر يغطي التحقق المسبق والفشل المغلق واللوحة باللغتين دون استدعاء نموذج. `npm test` → 205/205، `npm run test:e2e` → 16/16، `npm run build` ناجح، `npm run check` → `SECRETS_OK findings=0 scanned=171` و`critical 9/9`، و`ai_pipeline.ts` لم يُلمس.
+
+**التالي:** اكتملت v5.0 وv6.0 (الأجزاء 1 و2 و3) — لا مرحلة تالية؛ أي عمل جديد يُسجَّل أولاً في `BACKLOG.md` بقرار وتاريخ.
 
 **التوقيع:** المهندس بشار — owner & executor
-**آخر تحديث:** 24 نوفمبر 2026
+**آخر تحديث:** 17 ديسمبر 2026
 
 > الوثيقة المرجعية للحالة الآن: `INVENTORY.md`. خطة التشغيل: `OPS.md`. الحدود: `LIMITATIONS.md`.
