@@ -1,19 +1,19 @@
 # OPS — التشغيل اليومي للورشة الشخصية
 
-هذه الورشة تعمل محلياً على Windows، بدون Docker وبدون نشر سحابي. التشغيل اليومي يعتمد على ثلاثة أوامر فقط.
+هذه الورشة تعمل محلياً على Windows، مع دعم POSIX (Linux/macOS) عبر `scripts/bootstrap.sh` ومهمتي CI، بدون Docker وبدون نشر سحابي. التشغيل اليومي يعتمد على أوامر قليلة واضحة.
 
 ## خطة التشغيل الشاملة
 
 | الركن | الملف المرجعي | ما يضمنه |
 |---|---|---|
-| جرد الملفات والاختبارات | `INVENTORY.md` | 171 ملفاً، 36 ملف اختبار، 205 حالة — بالأوامر لا بالتقدير |
+| جرد الملفات والاختبارات | `INVENTORY.md` | 192 ملفاً، 43 ملف اختبار، 295 حالة (291 ناجح + 4 POSIX متخطّاة على Windows) — بالأوامر لا بالتقدير |
 | مخزن الحالة | `data/omega_store.db` (WAL) + مرآة `omega_store.json` | كتابة ذرية، وهجرة تلقائية من المرآة عند الاستعادة |
 | البث المباشر | `GET /api/events` (SSE) | `event: ready` و`event: state` و`event: job`، نبضة كل 15 ثانية |
 | المهام الخلفية | `POST /api/jobs` + `GET /api/jobs/:id` | يُعيد `jobId` فوراً؛ الحالة `queued/running/done/failed` وتُدفع عبر SSE |
 | لوحة القياسات | تبويب «لوحة القياسات» | أرقام من المتجر مباشرة؛ أشرطة CSS بلا مكتبة خارجية |
 | تقرير PDF | زر «حفظ PDF» → `report/html?print=1` | طباعة المتصفح إلى PDF؛ لا مولّد أصلي |
 | اللغة | زر `English`/`العربية` في الشريط | يبدّل نصوص الواجهة الثابتة ويُحفظ في `localStorage` |
-| خارطة التوسّع | `ROADMAP.md` | المراحل 0–4 + خارطة v2.0–v6.0 (v6 الأجزاء 1 و2 و3 ✅) |
+| خارطة التوسّع | `ROADMAP.md` | المراحل 0–4 + خارطة v2.0–v6.0 (v6 الأجزاء 1 و2 و3 ✅) + تحديثات ما بعد الدمج ✅ |
 | النسخ والاستعادة | `RECOVERY.md` | استعادة فعلية موثّقة بتاريخ |
 | الحدود المعروفة | `LIMITATIONS.md` | ما لا يفعله العزل ولا يتحقق منه النظام |
 | القرارات | `DECISIONS.md` | لماذا لا Docker ولماذا 3 مشاريع |
@@ -24,14 +24,35 @@
 ```
 npm run dev            تشغيل الاستوديو على 127.0.0.1:3000
 npm run backup         نسخ حالة التشغيل
-npm run check          lint + 205 اختبار + فحص أسرار + doctor
+npm run check          lint + 295 اختبار (291 ناجح + 4 POSIX متخطّاة على Windows) + فحص أسرار + doctor
 npm run doctor         فحص جاهزية مفصّل بجدول [✓/✗/—]
 npm run doctor -- --ci فحص CI: البوابات المحمولة تُنفَّذ، والبوابات المضيفة تُعلَن كمتخطاة لا كنجاح صامت
 npm run test:e2e    16 اختبار متصفح حقيقي (Playwright chromium)، منفصل عن npm test
 npm run check:secrets  فحص الملفات المتتبعة لأنماط البيانات السرية
+npm run build          بناء واجهة Vite إلى dist/
 scripts/bootstrap.ps1 [-PullModels]   تهيئة Windows (Node≥20 + Ollama + install + doctor + check)
 scripts/bootstrap.sh [--pull-models]  تهيئة Linux/macOS (نفس البوابات)
 ```
+
+## أوامر الباني المستقل offline (v6.1)
+
+```powershell
+# بناء هدف standalone محلي (10 أنواع: project/app/program/server/website/script/code/data/math/assembly)
+npx tsx src/lib/orchestrator/omega_studio_cli.ts --kind server --name local-svc --idea "خادم محلي" --langs "JavaScript"
+
+# الأنبوب الكامل: مخطط → بناء → تحقق مساحة العمل → BUILD_REPORT.json
+npx tsx src/lib/orchestrator/omega_full_pipeline_cli.ts --kind server --name local-svc --idea "خادم محلي" --langs "JavaScript,Python"
+
+# CLI الشركة (نموذج JSON مدمج): تقرير VERIFIED/FAIL_CLOSED بصيغة JSON وexit 0/1
+npx tsx src/lib/orchestrator/omega_company_cli.ts
+
+# مختصر Windows: فحص سلامة ai_pipeline.ts + tsc + 6 ملفات اختبار للباني + الأنبوب الكامل
+powershell -ExecutionPolicy Bypass -File scripts/omega_run.ps1 -Mode test
+powershell -ExecutionPolicy Bypass -File scripts/omega_run.ps1 -Mode build
+powershell -ExecutionPolicy Bypass -File scripts/omega_run.ps1 -Mode full
+```
+
+`omega_run.ps1` أداة مختصرة وليست بديلاً عن `npm run check`؛ يتحقق من عدم تعديل `src/lib/ai_pipeline.ts` منذ `22ca7cb`، ويشغّل `tsc --noEmit` ومجموعة اختبارات مستقلة (6 ملفات)، ثم الأنبوب الكامل حسب `-Mode`. المخرجات الافتراضية تذهب إلى `generated_targets/` المستبعد من Git.
 
 ## أوامر الشركة وصيانة المستودعات (v2.0)
 
@@ -95,7 +116,7 @@ curl -X POST http://127.0.0.1:3000/api/v6/execute-batch \
   -d '{"blueprintId":"web-saas-rbac","workspaceDir":"data/workspaces/commercial/web-saas-rbac"}'
 ```
 
-مراحل التدقيق والتطوير تُبثّ على `/api/events` تحت الموضوع `ingest` وتظهر مباشرة في تبويب أوامر الشركة. توزيع الفرقة (`/api/fleet/dispatch`) محدود المعدل ويُبثّ على الموضوع `work_order`، ولوحة «فرقة المتخصصين البرمجيين» في تبويب أوامر الشركة تعرض القدرات وتوجّه المهام وتُظهر تقرير التوزيع وفشله المغلق. منسّق v6 (`/api/v6/execute-ticket` و`/api/v6/execute-batch`) محدود المعدل أيضاً، يبثّ `v6.ticket_progress`/`v6.ticket_complete`/`v6.batch_complete` على `work_order`، ويعرض شريط تقدم حياً لكل تذكرة في لوحة `enterprise-v6`. عند قطع اتصال العميل يُمرَّر `AbortSignal` إلى خط الأنابيب فيتوقف بأمان ويعيد التراجع دون كتابة؛ المهلة الكلية للتحقق تُعاد كـ `VERIFICATION_TIMEOUT` مع قتل شجرة العملية، وأي مستمع SSE/تدقيق تالف معزول عن النتيجة، والتنظيف الدوري يزيل نسخ `omega-v6-sandbox-*` القديمة.
+مراحل التدقيق والتطوير تُبثّ على `/api/events` تحت الموضوع `ingest` وتظهر مباشرة في تبويب أوامر الشركة. توزيع الفرقة (`/api/fleet/dispatch`) محدود المعدل ويُبثّ على الموضوع `work_order`، ولوحة «فرقة المتخصصين البرمجيين» في تبويب أوامر الشركة تعرض القدرات وتوجّه المهام وتُظهر تقرير التوزيع وفشله المغلق. منسّق v6 (`/api/v6/execute-ticket` و`/api/v6/execute-batch`) محدود المعدل أيضاً، يبثّ `v6.ticket_progress`/`v6.ticket_complete`/`v6.batch_complete` على `work_order`، ويعرض شريط تقدم حياً لكل تذكرة في لوحة `enterprise-v6`. عند قطع اتصال العميل يُمرَّر `AbortSignal` إلى خط الأنابيب فيتوقف بأمان ويعيد التراجع دون كتابة؛ المهلة الكلية للتحقق تُعاد كـ `VERIFICATION_TIMEOUT` مع قتل شجرة العملية، وأي مستمع SSE/تدقيق تالف معزول عن النتيجة، والتنظيف الدوري يزيل نسخ `omega-v6-sandbox-*` القديمة. عند فشل تحقق حقيقي (لا فشل بوابة أمان/صياغة) يحاول المنسّق شفاءً حتمياً محدوداً (جولتان كحد أقصى، 6 مرشحات/جولة، 8 ملفات و500KB كحد أقصى، إعادة تحقق إلزامية) ضمن أهداف التذكرة فقط، ويُسجَّل القرار في التدقيق تحت `v6.healing`؛ أي خروج عن الحدود أو فشل إعادة التحقق يعيد الخطأ الأصلي مع تراجع كامل.
 
 ## التهيئة على جهاز جديد
 
@@ -162,7 +183,7 @@ sh scripts/bootstrap.sh --create-brains
 
 - `SECRETS_FOUND` → افتح السطر المذكور في المخرج، احذف القيمة، أعد `npm run check:secrets`.
 - `EPERM` أثناء restore → أُصلح في `restore.ts` بمنح صلاحية كتابة مؤقتة.
-- `INSECURE_BINDING` (غير مطبّق حالياً كفحص آلي) → تأكد أن `HOST=127.0.0.1` في `.env`.
+- `INSECURE_BINDING` → يرفضه `binding_guard.ts` عند الإقلاع إذا كان `HOST` غير محلي بلا `OMEGA_API_KEY`؛ تأكد أن `HOST=127.0.0.1` في `.env`.
 - `page reload` أثناء توليد مشروع → تأكد أن `vite.config.ts` يستبعد `**/data/**`.
 
 ## حدود التشغيل
@@ -171,6 +192,6 @@ sh scripts/bootstrap.sh --create-brains
 - rate limit مطبّق على `/api/projects` و`/api/voice/*` و`/api/solutions/generate` و`/api/fleet/dispatch` و`/api/v6/*` بـ 120/دقيقة؛ يمكن تضييقه بـ `OMEGA_RATE_LIMIT_MAX`.
 - طلبات v6 الطويلة تحترم قطع الاتصال والمهلة الكلية (`VERIFICATION_TIMEOUT`)؛ لا تُرسل استجابة إذا أُغلق الاتصال، وتُنظَّف النسخ المؤقتة في `finally`.
 - بقية مسارات `/api/*` و`/sandbox/*` غير محدودة؛ لا تعرض المنفذ للشبكة.
-- `/api/projects/:id/sandbox/start` يشغّل العملية داخل Job Object على Windows؛ الإيقاف يقتل الأبناء تلقائياً.
-- على Linux/macOS يفشل بـ `SANDBOX_UNAVAILABLE` لأن تغليف bwrap/sandbox-exec غير مطبّق بعد.
-- العزل يغطي دورة حياة العملية، لا سياسة وصول للملفات أو الشبكة — راجع `LIMITATIONS.md`.
+- `/api/projects/:id/sandbox/start` يشغّل العملية داخل Job Object على Windows؛ الإيقاف يقتل الأبناء تلقائياً. على Linux يُغلَّف التشغيل بـ `bwrap` (`--unshare-net` في وضع `isolated`) وعلى macOS بـ `sandbox-exec` (Seatbelt `(deny default)` و`(deny network*)` في وضع `isolated`).
+- العزل الافتراضي `network: 'isolated'` يمنع الشبكة والكتابة خارج مساحة العمل، و`network: 'host'` يُستخدم صراحةً في `sandbox_runner` للمعاينة الحية فقط (loopback). القراءة من نظام ملفات المضيف تبقى مسموحة، و`sandbox-exec` واجهة مهجورة لدى Apple.
+- غياب `bwrap`/`sandbox-exec` أو فشل probe الإقلاع يُرجع `SANDBOX_UNAVAILABLE` ولا يوجد مسار غير معزول. التفاصيل والقيود المتبقية في `docs/sandbox-threat-model.md` و`LIMITATIONS.md`.

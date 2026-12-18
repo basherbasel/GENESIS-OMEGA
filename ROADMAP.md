@@ -211,14 +211,16 @@ npm run lint && npm test
 
 ## 13. خطة الشركة البرمجية — الحالة الآن
 
+> أرقام الأقسام 13–14 لقطات تاريخية وقت كتابتها؛ المصدر الحالي المعتمد للأرقام هو `INVENTORY.md` والقسم 15 أدناه (آخر تحديث 2026-12-18).
+
 الشركة هنا تعني **نظاماً قابلاً للتدقيق والتكرار**، لا فريقاً ولا نشراً سحابياً. الأساس جاهز:
 
 | الركن | الحالة | الدليل |
 |---|---|---|
 | هوية وإصدار | ✅ | `package.json` → `genesis-omega@1.0.0`, author `Bashar` |
-| مستودع وتاريخ | ✅ | 8 التزامات حتى الآن، آخرها `hardening: ...` |
-| بوابات جودة | ✅ | `npm run check` → `critical 9/9`, `npm test` → 82/82 |
-| أمان حدودي | ✅ | `INSECURE_BINDING`, rate limit, check-secrets, Job Object |
+| مستودع وتاريخ | ✅ | 113 التزاماً حتى الآن، آخرها `3b0a208` (دمج PR #1: عزل POSIX) |
+| بوابات جودة | ✅ | `npm run check` → `critical 9/9`, `npm test` → 295 حالة (291 ناجح + 4 POSIX متخطّاة على Windows)، E2E 16/16 |
+| أمان حدودي | ✅ | `INSECURE_BINDING`, rate limit, check-secrets، Job Object (Windows) و`bwrap`/Seatbelt (POSIX) مع `network: 'isolated'` افتراضياً |
 | نسخ واستعادة | ✅ | `RECOVERY.md` → `last successful restore: 2026-11-22` |
 | توثيق | ✅ | 15 ملفاً (منها `INVENTORY.md` — جرد بالأوامر) |
 | CI | ✅ | `ci.yml`: lint + test + `doctor --ci` + build |
@@ -292,7 +294,7 @@ npm run restore -- <dir> --yes → RESTORE_OK
 
 ### 14.5 ما لا يُعدّ منجزاً عن قصد
 
-- عزل الشبكة/الملفات داخل الـ Job (دورة الحياة فقط).
+- عزل الشبكة/الملفات داخل الـ Job (دورة الحياة فقط) — لقطة v5.0؛ أُضيف لاحقاً عزل POSIX عبر `bwrap`/Seatbelt في القسم 15.
 - مولّد PDF أصلي (الطباعة تتم في المتصفح).
 - لا شيء من بنود الخارطة متبقٍ؛ المؤجلات خارج الخارطة موثّقة في `BACKLOG.md` و`DECISIONS.md`.
 - Docker و24 نطاقاً ونشر سحابي (قرار `DECISIONS.md`).
@@ -316,6 +318,10 @@ npm run restore -- <dir> --yes → RESTORE_OK
 | v6 الجزء 1 — المصنع التجاري: 8 مخططات، تفكيك مايكر، تسعير ثلاثي العملات | ✅ منجزة | `commercial/blueprint_factory.ts` · `blueprint_sources.ts` · `decomposer.ts` · `proposal_engine.ts` · `/api/commercial/*` + 16 اختباراً |
 | v6 الجزء 2 — فرقة المتخصصين البرمجيين ثنائية اللغة والموزّع المُحكم | ✅ منجزة | `fleet/capability_matrix.ts` · `agent_roster.ts` · `router.ts` · `dispatcher.ts` · `/api/fleet/*` · لوحة `EnterpriseView` + 23 اختباراً (بعد عزل المراقبين) + E2E خامس عشر |
 | v6 الجزء 3 — المنسّق الكامل: تفكيك → توجيه → تنفيذ معزول → تحقق OS → اعتماد/تراجع ذري | ✅ منجزة | `orchestrator/v6_pipeline.ts` · `verification.ts` · `/api/v6/execute-ticket` · `/api/v6/execute-batch` · لوحة `enterprise-v6` + 12 اختباراً (تحصين الإلغاء/المهلة/شجرة العمليات/DAG/عزل المراقبين) + E2E سادس عشر |
+| v6.1 — الباني المستقل offline والقوانين الأساسية | ✅ منجزة | `orchestrator/core_laws.ts` (4 قوانين) · `runtime/memory_guard.ts` (2GiB/512KiB/1MiB) · `omega_standalone_builder.ts` (10 أنواع أهداف + أكثر من 45 قالب لغة) · `omega_math_and_polyglot.ts` · `omega_company_engine.ts` · `omega_workspace_verifier.ts` · `omega_artifact_runner.ts` · `omega_project_blueprint.ts` · 3 واجهات CLI · `scripts/omega_run.ps1` + 79 اختباراً |
+| عزل POSIX (PR #1 المدمج) | ✅ منجزة | `os_sandbox.ts`: `bwrap` على Linux و`sandbox-exec` (Seatbelt) على macOS مع `network: 'isolated'` افتراضي و`host` صريح للمعاينة فقط، probe إقلاع و`SANDBOX_UNAVAILABLE`، `docs/sandbox-threat-model.md`، ومهمتا CI `verify`/`verify-macos-sandbox` مع `OMEGA_REQUIRE_SANDBOX_E2E=1`؛ الدمج `3b0a208` فوق `c50f6d5` |
+| v6 — شفاء مغلق محدود عند فشل التحقق الحقيقي | ✅ منجزة | `v6_pipeline.ts`: جولتان كحد أقصى، 6 مرشحات/جولة، ≤8 ملفات و500KB، ≤6 مراحل إعادة تحقق، تغييرات ضمن أهداف التذكرة فقط، إعادة تحقق إلزامية، وتدقيق `v6.healing`؛ + 3 اختبارات في `v6_pipeline.test.ts` (المجموع 15) |
+| تحقق ما بعد الدمج | ✅ منجز | 2026-12-18 على `3b0a208`: `lint` بلا أخطاء، 295 حالة (291 ناجح + 4 POSIX متخطّاة على Windows)، E2E 16/16، `build` ناجح، `SECRETS_OK findings=0 scanned=192`، doctor 9/9، `doctor --ci` 4/4 + 5 متخطّاة، و`src/lib/ai_pipeline.ts` غير ملموس |
 
 **ما أُنجز فعلياً في المرحلة 1:**
 - 4 ملفات عقول (`architect`, `coder`, `healer`, `auditor`) ببارامترات حتمية (temperature 0.05–0.25، num_ctx 4096–8192) وعقود نظام، مع اختيار نموذج Ollama مثبّت فقط — لا معرّف سحابي واحد.
@@ -402,9 +408,15 @@ npm run restore -- <dir> --yes → RESTORE_OK
 - **تحصين دقيق إضافي (2026-12-17):** رُبط قطع اتصال العميل في مساري v6 بـ `AbortSignal` يصل إلى المنسّق فيتراجع كاملاً بـ `ABORTED` قبل التوزيع/بعد النسخ/قبل التحقق/قبل الاعتماد، والدفعة تتوقف بين التذاكر وتُبلّغ `ABORTED` إن لم تبدأ التالية، ولا تُرسل استجابة على اتصال مغلق. أضيفت مهلة كلية داخلية للتحقق تميّز `VERIFICATION_TIMEOUT` عن `ABORTED` وتقتل شجرة العملية عبر `killProcessTree` (مجموعة عمليات POSIX / `taskkill /T` مع مهلة أمان)، مع رفض `symlink` في كل مقطع مسار وحصر `realpath` القانوني واستخدام مترجم المخطط في فحص C. صار تحليل الخطة يفرض صلاحية المراحل وفرادتها وتغطية التذاكر وتطابق `fileCount` واعتماديات DAG السابقة فقط، وعُزلت استثناءات مراقبي SSE/التدقيق/المراحل في المنسّق والموزّع والدفعة، وأُضيف دليل خطوات التحقق إلى نتائج التدقيق وبادئة `omega-v6-sandbox-` إلى التنظيف.
 - 12 اختباراً في `orchestrator/v6_pipeline.test.ts` (TypeScript/Python/C حقيقيون باعتماد ذري، اعتماد متعدد الملفات مع مراقبين راميين، إلغاء قبل التوزيع/الاعتماد، مهلة كلية، تصنيف أخطاء تحقق ورفض symlink، رفض DAG/مراحل وjunction، تخطي التحقق وفشل مغلق، شروط مسبقة/محلل أوامر) و23 اختباراً للفرقة، وE2E سادس عشر يغطي التحقق المسبق والفشل المغلق واللوحة باللغتين دون استدعاء نموذج. `npm test` → 205/205، `npm run test:e2e` → 16/16، `npm run build` ناجح، `npm run check` → `SECRETS_OK findings=0 scanned=171` و`critical 9/9`، و`ai_pipeline.ts` لم يُلمس.
 
-**التالي:** اكتملت v5.0 وv6.0 (الأجزاء 1 و2 و3) — لا مرحلة تالية؛ أي عمل جديد يُسجَّل أولاً في `BACKLOG.md` بقرار وتاريخ.
+**ما أُضيف بعد v6.0 (حتى 2026-12-18):**
+- **عزل POSIX المدمج (`3b0a208`، PR #1):** `os_sandbox.ts` يغلّف العمليات بـ `bwrap` على Linux (`--ro-bind / /`، كتابة لمساحة العمل فقط، عزلات PID/IPC/UTS، `--die-with-parent`) وبـ `sandbox-exec`/Seatbelt على macOS (`(deny default)`، كتابة لمساحة العمل و`/dev/null` فقط)، مع `network: 'isolated'` افتراضي (`--unshare-net`/`(deny network*)`) و`host` صريح فقط للمعاينة الحية، وprobe إقلاع يفشل بـ `SANDBOX_UNAVAILABLE`. أُضيف `docs/sandbox-threat-model.md`، وتحقّق CI بمهمتي `verify` و`verify-macos-sandbox` عبر `OMEGA_REQUIRE_SANDBOX_E2E=1` (آخر تشغيل أخضر `50187763868` عند `2737dd7`). القيود المتبقية: قراءة ملفات المضيف مسموحة، وضع `host` يسمح بالشبكة للمعاينة، و`sandbox-exec` مهجورة لدى Apple.
+- **الشفاء المغلق المحدود في v6:** `v6_pipeline.ts` يحاول إصلاحاً حتمياً عبر `healer.ts` فقط عند فشل تحقق حقيقي، بحدود `HEAL_MAX_ITERATIONS=2` و6 مرشحات/جولة و8 ملفات/500KB و6 مراحل إعادة تحقق، ولا يقبل إلا تغييرات ضمن أهداف التذكرة بعد إعادة تحقق إلزامية ناجحة؛ يسجّل `v6.healing` وإلا يعيد الخطأ الأصلي مع تراجع كامل. ارتفع `v6_pipeline.test.ts` إلى 15 اختباراً.
+- **الباني المستقل offline (v6.1):** `core_laws.ts` (القوانين الأربعة: اكتمال المواصفة، محلي فقط، سياق محدود، صدق التنفيذ)، `memory_guard.ts` (2GiB RSS/512KiB payload/1MiB سياق، فشل مغلق)، `omega_standalone_builder.ts` (10 أنواع أهداف، أكثر من 45 لغة/تقنية، كتابة ذرّية staging→rename)، `omega_math_and_polyglot.ts` (معادلات حتمية بلا `eval` + فحص Assembly ساكن)، `omega_company_engine.ts`، `omega_workspace_verifier.ts`، `omega_artifact_runner.ts`، `omega_project_blueprint.ts`، ثلاثة CLIs و`scripts/omega_run.ps1`، مع 79 اختباراً جديداً (منها 53 للباني) وE2E بلا تغيير (16).
+- **تحقق ما بعد الدمج على Windows (2026-12-18، `3b0a208`):** `npm run lint` exit 0؛ `npm test` 295 حالة = 291 ناجح + 4 حالات POSIX متخطّاة صراحةً + 0 فاشل؛ `npm run test:e2e` 16/16؛ `npm run build` ناجح؛ `npm run check:secrets` → `SECRETS_OK findings=0 scanned=192`؛ `npm run doctor` → `critical 9/9`؛ `npm run doctor -- --ci` → `critical 4/4` + 5 متخطّاة؛ 43 ملف اختبار و192 ملفاً متتبعاً؛ `git diff --name-only 22ca7cb..HEAD -- src/lib/ai_pipeline.ts` فارغ.
+
+**التالي:** اكتملت v5.0 وv6.0 ومتابعتها (v6.1 + عزل POSIX + الشفاء المغلق المحدود) — لا مرحلة تالية؛ أي عمل جديد يُسجَّل أولاً في `BACKLOG.md` بقرار وتاريخ.
 
 **التوقيع:** المهندس بشار — owner & executor
-**آخر تحديث:** 17 ديسمبر 2026
+**آخر تحديث:** 18 ديسمبر 2026
 
 > الوثيقة المرجعية للحالة الآن: `INVENTORY.md`. خطة التشغيل: `OPS.md`. الحدود: `LIMITATIONS.md`.

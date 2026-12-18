@@ -43,7 +43,7 @@
 - يستبعد `.env.example`؛ ملفات `.md` تُفحص بنماذج صارمة فلا يُبلَّغ إلا عن مفتاح واضح.
 - الأنماط تتطلب طولاً واقعياً لتجنب الإيجابيات الكاذبة مثل `task-fullstack-py` و`ghp_...`.
 - القيمة التوثيقية `AKIAIOSFODNN7EXAMPLE` مسموح بها صراحةً لأنها تظهر في قوالب المولّد.
-- آخر نتيجة: `SECRETS_OK findings=0 scanned=171` (`npm run check`).
+- آخر نتيجة: `SECRETS_OK findings=0 scanned=192` (`npm run check:secrets`، 2026-12-18).
 
 ## عزل العملية
 
@@ -53,7 +53,11 @@
 - `CREATE_SUSPENDED` يمنع التفريخ قبل اكتمال الإسناد؛ `ResumeThread` يُستدعى بعده فقط، وأي فشل يُنهي العملية المعلّقة.
 - مقابض السجلات تُفتح بـ `FILE_SHARE_READ | FILE_SHARE_WRITE` و`bInheritHandle` حتى يقرأ `sandbox_runner` دون `ERROR_SHARING_VIOLATION`.
 - فشل الـ breakaway بـ `ACCESS_DENIED 5` يُوسم `CREATE_PROCESS_FAILED_BREAKAWAY_DENIED:5` ويُترجم إلى رسالة تشخيصية واضحة.
-- تحقق فعلي: `spawnIsolated` التقط `ALIVE` من stdout، واختبار قتل المشرف أنهى الحفيد داخل الـ Job، واختبار المتحقق الحي نجح دون تخطٍ.
+- على Linux يُغلَّف كل تشغيل بـ `bwrap` (`--ro-bind / /`، ربط كتابة لمساحة العمل فقط، `/tmp` خاص، `--unshare-pid/ipc/uts`، `--die-with-parent`، و`--new-session`)؛ وعلى macOS يُغلَّف بـ `sandbox-exec` بملف Seatbelt افتراضي `(deny default)` لا يسمح بالكتابة إلا داخل مساحة العمل و`/dev/null`.
+- سياسة الشبكة موحّدة: `network: 'isolated'` افتراضي يضيف `--unshare-net` على Linux و`(deny network*)` على macOS؛ `network: 'host'` صريح يسمح بالشبكة للمعاينة الحية فقط عبر `sandbox_runner`، وأي قيمة أخرى ترمي `SANDBOX_UNAVAILABLE`. Windows Job Object لا يعزل الشبكة.
+- القراءة من نظام ملفات المضيف تبقى مسموحة على POSIX (بما فيها `~/.ssh` و`.env`)؛ التفاصيل والحدود المتبقية في `docs/sandbox-threat-model.md`.
+- probe إقلاع فعلي يجري قبل كل تشغيل POSIX؛ غياب `bwrap`/`sandbox-exec` أو فشل الـ probe يفشل بـ `SANDBOX_UNAVAILABLE` ولا يوجد مسار غير معزول. تُشغَّل اختبارات عزل POSIX الحقيقية إلزامياً في CI على Linux/macOS عبر `OMEGA_REQUIRE_SANDBOX_E2E=1`.
+- تحقق فعلي محلي (Windows، 2026-12-18، commit `3b0a208`): `spawnIsolated` التقط `ALIVE` من stdout، واختبار قتل المشرف أنهى الحفيد داخل الـ Job، و`os_sandbox.test.ts` مرّ بـ 10 حالات و4 حالات POSIX متخطّاة صراحةً؛ آخر تشغيل CI لـ Linux/macOS (`50187763868` عند `2737dd7`) أخضر بكامل المهمتين.
 
 ## تحديد المعدل
 
@@ -71,7 +75,7 @@
 |---|---|---|---|---|
 | 1 | ربط الخادم على 0.0.0.0 بدون مفتاح | كشف API للشبكة | الافتراضي 127.0.0.1 + حارس `INSECURE_BINDING` عند الإقلاع | لا يزال بإمكان مفتاح ضعيف أن يُستخدم |
 | 2 | تسريب مفتاح داخل git | استخدام غير مصرّح | check-secrets داخل `npm run check` | الفحص يعتمد على الشكل لا على التحقق من صحة المفتاح |
-| 3 | تنفيذ كود المشاريع المولّدة | ضرر على الجهاز | Job Object + `CREATE_BREAKAWAY_FROM_JOB` + `KILL_ON_JOB_CLOSE`، ورفض `SANDBOX_UNAVAILABLE` عند غياب العزل | لا توجد سياسة وصول للملفات/الشبكة داخل العزل |
+| 3 | تنفيذ كود المشاريع المولّدة | ضرر على الجهاز | Windows: Job Object + `CREATE_BREAKAWAY_FROM_JOB` + `KILL_ON_JOB_CLOSE`. POSIX: `bwrap` على Linux و`sandbox-exec` (Seatbelt) على macOS مع منع الكتابة خارج مساحة العمل ومنع الشبكة افتراضياً (`network: 'isolated'`)، ورفض `SANDBOX_UNAVAILABLE` عند غياب العزل | Windows لا يقيّد الملفات/الشبكة؛ POSIX يسمح بقراءة ملفات المضيف؛ وضع `host` للمعاينة يسمح بالشبكة؛ `sandbox-exec` مهجورة لدى Apple |
 | 4 | استدعاء سحابي غير مقصود | إرسال بيانات المشروع | اختيار نموذج محلي صريح في التوزيع | ما زال هناك مسار Gemini افتراضي عند غياب المحلي |
 | 5 | فقدان الحالة | خسارة المشاريع والخزنة | backup يومي + MANIFEST بـ SHA-256 + استعادة موثّقة | النسخة الوحيدة الحالية من نفس اليوم |
 
@@ -80,7 +84,7 @@
 - **الحدود:** الخادم يربط `127.0.0.1` افتراضياً؛ لا منفذ عام بلا `OMEGA_API_KEY` (حارس `INSECURE_BINDING` يفشل عند الإقلاع).
 - **البيانات:** التوليد المحلي يمر حصراً عبر `local_synthesis.ts` → `llama-bridge.generate()` → Ollama؛ لا يُرسل كود المشروع إلى سحابة في هذا المسار، والفشل مغلق بلا fallback.
 - **المخرجات:** كل ملف يُولَّد يمر على `security.ts` و`verifier.ts` قبل أن يُعدّ مُتحقّقاً؛ الترقية إلى مستودع قائم تخضع لـ `PROMOTION_GATE_REJECTED` عند أي سرّ جديد أو تراجع اختبارات أو انخفاض درجة.
-- **المتبقي عن قصد:** لا عزل شبكة/ملفات داخل Job Object (دورة حياة العملية فقط)، ولا تحقق رسمي، ولا مولّد PDF أصلي — انظر `LIMITATIONS.md`.
+- **المتبقي عن قصد:** على Windows يبقى Job Object لدورة حياة العملية فقط (بلا عزل ملفات/شبكة)؛ على POSIX يُمنع الوصول للكتابة والشبكة افتراضياً لكن قراءة نظام ملفات المضيف تبقى مسموحة، ووضع `host` للمعاينة يسمح بالشبكة، ويعتمد macOS على `sandbox-exec` المهجورة. لا تحقق رسمي، ولا مولّد PDF أصلي — انظر `LIMITATIONS.md` و`docs/sandbox-threat-model.md`.
 
 ## حواجز مسار الملفات (canonical guards)
 
@@ -98,6 +102,7 @@
 - `buildDeployEnv()` و`buildSandboxEnv()` يزيلان المتغيرات المطابقة لـ `API_KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL`, `AUTH` ويُسقطان `GIT_DIR`/`GIT_SSH_COMMAND`، مع `GIT_TERMINAL_PROMPT=0` لمنع التعليق التفاعلي.
 - أوامر Git تُنفَّذ كمتجه arguments عبر `execFile` لا عبر shell، والـ remote يخضع لقائمة سماح.
 - على Windows تُطلق العمليات داخل Job Object بـ `CREATE_SUSPENDED | CREATE_BREAKAWAY_FROM_JOB` ثم تُسند وتُستأنف؛ الإيقاف يقتل الأحفاد.
+- على Linux/macOS تُغلَّف العمليات بـ `bwrap`/`sandbox-exec` مع نفس البيئة المعقّمة، والتحقق من `network` يجري قبل أي تشغيل (`isolated` افتراضياً، و`host` للمعاينة فقط).
 
 ## مصادقة `OMEGA_API_KEY` الاختيارية
 

@@ -24,7 +24,11 @@ genesis-omega/
 │   └── check-secrets.ts       فحص git ls-files لأنماط بيانات سرية.
 │   ├── bootstrap.ps1          تهيئة Windows: Node≥20، Ollama، npm install/doctor/check، سحب نماذج اختياري صريح.
 │   ├── bootstrap.sh           تهيئة POSIX: نفس البوابات بلا PATH changes ولا أسرار.
-│   └── vosk_transcribe.mjs    مُكيّف Vosk اختياري (يُحمَّل فقط عند ضبط OMEGA_VOSK_MODEL).
+│   ├── vosk_transcribe.mjs    مُكيّف Vosk اختياري (يُحمَّل فقط عند ضبط OMEGA_VOSK_MODEL).
+│   └── omega_run.ps1          تشغيل مختصر (Windows): فحص سلامة ai_pipeline + tsc + اختبارات الباني المستقل + الأنبوب الكامل.
+├── docs/
+│   ├── sandbox-threat-model.md  نطاق عزل OS (Job Object/bwrap/Seatbelt) وسياسة الشبكة والقيود المتبقية.
+│   └── standalone-builder-ar.md أرشيف ملاحظات الباني المستقل offline.
 ├── src/
 │   ├── App.tsx                حالة الواجهة العامة والتوجيه بين العروض الستة.
 │   ├── index.css              تنسيقات Tailwind والثيم الداكن.
@@ -34,10 +38,10 @@ genesis-omega/
 │   ├── lib/brains/            عقول محلية، فهرس، رسم تبعيات، ومثبّت هلوسة صارم (v2–v4).
 │   ├── lib/enterprise/        الأقسام العشرة وآلة حالة أوامر العمل وصيانة المستودعات ومجلس المراجعة ومقياس الدقة (v2/v3).
 │   ├── lib/security/          حارس المسارات وفاحص التلوث متعدد اللغات والسجل المشفر متسلسل التجزئة.
-│   ├── lib/runtime/           ذاكرة SHA-256، ضاغط سياق، بوابة صياغة، كاسر ركود وحارس عمليات (v4).
+│   ├── lib/runtime/           ذاكرة SHA-256، حارس ميزانية الذاكرة، ضاغط سياق، بوابة صياغة، كاسر ركود وحارس عمليات (v4).
 │   ├── lib/commercial/        مخططات تجارية جاهزة للتشغيل، تفكيك مايكر، وتسعير عروض ثلاثي العملات (v6).
 │   ├── lib/fleet/             مصفوفة قدرات برمجية، سجل 25 متخصصاً، موجّه ثنائي اللغة حتمي، وموزّع مُحكم (v6 الجزء 2).
-│   ├── lib/orchestrator/      منسّق v6 الكامل (تفكيك → توجيه → تنفيذ معزول → تحقق OS → اعتماد/تراجع) ومحقق حتمي (v6 الجزء 3).
+│   ├── lib/orchestrator/      منسّق v6 الكامل والمحقق الحتمي، القوانين الأساسية، محرك الشركة، الباني المستقل متعدد اللغات، وواجهات CLI (v6/v6.1).
 │   ├── lib/re_lab/            فاحص ثنائي/برمجي/بروتوكولي بمسارات حارسية وكاش محتوى (v5).
 │   └── lib/voice/             توجيه نوايا ثنائي اللغة، حوار محلي، STT محلي، تطهير بيئة العمليات.
 ├── data/                      حالة التشغيل: omega_store.db (WAL) + مرآة omega_store.json + workspaces/exports/voice_cache.
@@ -48,7 +52,7 @@ genesis-omega/
 ├── public/assets/aistudio/    أصول واجهة المنصة الأصلية.
 ├── playwright.config.ts       إعداد Playwright: webServer + chromium + baseURL.
 ├── e2e/studio.spec.ts         16 اختبار E2E حقيقية (تنقل/لغة/لوحة/نموذج/SSE/أقسام/أمر عمل/PDF/صيانة/تبديل/حوار/لوحات v3/قياسات v4/مختبر v5/فرقة المتخصصين v6/خط أنابيب v6).
-└── .github/workflows/ci.yml   install + lint + test + doctor --ci + build.
+└── .github/workflows/ci.yml   verify (Ubuntu + bwrap: lint + test صارم + doctor --ci + build) وverify-macos-sandbox (macOS + Seatbelt: probe + اختبارات os_sandbox/omega صارمة).
 ```
 
 ## وحدات src/lib — سطر لكل وحدة
@@ -75,13 +79,15 @@ genesis-omega/
 | piper_tts.ts | محرك Piper العصبي غير المتصل، نماذج عربية/إنجليزية حسب اللغة، وتخزين WAV بـ SHA-256. |
 | routing.ts | توزيع الأدوار الستة على النماذج المحلية أو السحابية. |
 | runtime_env.ts | قارئ متغيرات بيئة آمن للمتصفح والخادم معاً. |
-| sandbox_runner.ts | يشغّل عملية المشروع المولّد على منفذ حر ويتحكم في دورة حياتها. |
+| sandbox_runner.ts | يشغّل عملية المشروع المولّد على منفذ حر ويتحكم في دورة حياتها، ويطلب `network: 'host'` صراحةً للمعاينة الحية فقط. |
+| os_sandbox.ts | عزل OS حقيقي: Job Object على Windows، `bwrap` على Linux، و`sandbox-exec` (Seatbelt) على macOS؛ `network: 'isolated'` افتراضي يمنع الشبكة و`'host'` يسمح بها للمعاينة، مع probe إقلاع يفشل بـ `SANDBOX_UNAVAILABLE` وقتل مجموعة العمليات/الشجرة. |
 | security.ts | فحص الأسرار والتراجع الذري وحارس المسارات وفاحص الأنماط الخطرة. |
 | security/taint_scanner.ts | تحليل تلوث ثابت عبر 8 لغات: مصادر إدخال → مخاطر CWE-78/89/22/94/79 مع إصلاح. |
 | security/audit_ledger.ts | سجل تدقيق append-only بسلسلة SHA-256 وكشف عبث/حذف/إعادة ترتيب. |
 | brains/anti_hallucination.ts | تثبيت واردات/رموز حقيقي وخاص بـ JSON/PATCH صارم يمنع الهلوسة قبل التحويل. |
 | runtime/fast_cache.ts | ذاكرة محتوى SHA-256 بـ LRU 256، ضاغط سياق، بوابة صياغة سريعة. |
 | runtime/resilience_guard.ts | كاسر ركود الإصلاح، قتل شجرة العمليات (`taskkill /T` على Windows ومجموعة العمليات على POSIX)، وتنظيف المساحات القديمة بما فيها `omega-v6-sandbox-*`. |
+| runtime/memory_guard.ts | حارس ميزانية ذاكرة صارم وفشل مغلق (`MEMORY_BUDGET_EXCEEDED`/`PAYLOAD_LIMIT_EXCEEDED`/`CONTEXT_LIMIT_EXCEEDED`): 2GiB RSS، 512KiB payload، 1MiB سياق افتراضياً. |
 | commercial/blueprint_sources.ts | ثمانية مخططات تجارية كاملة كقوالب نصية `String.raw` مع رموز `{{PLACEHOLDER}}` (مشروع/عميل/سنة/علامة رجوع). |
 | commercial/blueprint_factory.ts | فهرس المخططات وتجسيدها إلى ملفات حقيقية + `manifest.json` بتجزئة SHA-256، مع حارس مسار مقيّد وتطهير بيئة العمليات وبوابة صياغة سريعة. |
 | commercial/decomposer.ts | تفكيك المهمة التجارية إلى شرائح مايكر عبر أربع مراحل حتمية وترتيب DAG، وتنفيذها بجارٍ مُحكم (تحقق رموز/استيراد + فشل مغلق عبر `local_synthesis`). |
@@ -90,8 +96,18 @@ genesis-omega/
 | fleet/agent_roster.ts | سجل 25 متخصصاً برمجياً ثنائي اللغة (24 منفّذ + مستشار معماري وحيد `canImplement:false`)، قواعد مانعة للهلوسة، برومبت محدود ≤2600 حرف، وتحقّق بنيوي وتغطية. |
 | fleet/router.ts | موجّه حتمي عربي/إنجليزي بتطبيع الحروف والتشكيل، كشف لغات من النص والامتدادات، تنقيط كلمات/لغات وترتيب حتمي، خطة بمعرّف SHA-256 وبناة برومبت محدودة 6000 حرف مع مخرجات JSON صارمة. |
 | fleet/dispatcher.ts | موزّع مُحكم: advisory يتحقق من الاقتباسات في ملفات حقيقية بلا كتابة أو تنفيذ؛ implement يفرض JSON صارم، نطاق الملفات، منع العناصر النائبة والأسرار والأنماط الخطرة، بوابة صياغة، وتحقق استيراد/رموز، ثم يكتب ذرّياً بعد نجاح كل المراحل عبر `local_synthesis` فقط مع AbortSignal ومهلة؛ يبلّغ عن مراحل `local_generation`/`security_syntax_gates` عبر خطاف `onPhase` الاختياري، وتُعزل استثناءات مراقبي `onEvent`/`audit`/`onPhase` كي لا يُسقط مستمع تالف التوزيع أو الكتابة. |
-| orchestrator/v6_pipeline.ts | المنسّق الأعلى v6: يحوّل المخطط التجاري إلى خطة مايكر، يتحقق من سلامة الخطة الموردة (معرّفات مراحل مسموحة وفريدة، تغطية كل تذكرة مرة واحدة في مرحلتها الصحيحة، تطابق `fileCount` مع ملفات التذاكر، و`dependsOn` لتذاكر سابقة فقط بلا تكرار أو اعتماد ذاتي)، يوجّه كل تذكرة حتمياً عبر `router.ts`، يوزّعها عبر `dispatcher.ts` في وضع implement داخل نسخة معزولة من مساحة العمل (رفض الروابط الرمزية وحارس `realpath`)، يحترم إلغاء الطلب في نقاط ما قبل/بعد النسخ وقبل التحقق وقبل الاعتماد فيتراجع كاملاً بـ `ABORTED`، يشغّل التحقق الحتمي بمهلة كلية، ثم يعتمد الملفات ذرّياً أو يتراجع بالكامل؛ يبث `v6.ticket_progress`/`v6.ticket_complete`/`v6.batch_complete` ويعزل مراقبي SSE والتدقيق، ويسجّل كل مرحلة مع دليل خطوات التحقق (رمز الخروج/الإشارة/المدة/الاقتطاع/رمز الخطأ) في سجل التدقيق. |
+| orchestrator/v6_pipeline.ts | المنسّق الأعلى v6: يحوّل المخطط التجاري إلى خطة مايكر، يتحقق من سلامة الخطة الموردة (معرّفات مراحل مسموحة وفريدة، تغطية كل تذكرة مرة واحدة في مرحلتها الصحيحة، تطابق `fileCount` مع ملفات التذاكر، و`dependsOn` لتذاكر سابقة فقط بلا تكرار أو اعتماد ذاتي)، يوجّه كل تذكرة حتمياً عبر `router.ts`، يوزّعها عبر `dispatcher.ts` في وضع implement داخل نسخة معزولة من مساحة العمل (رفض الروابط الرمزية وحارس `realpath`)، يحترم إلغاء الطلب في نقاط ما قبل/بعد النسخ وقبل التحقق وقبل الاعتماد فيتراجع كاملاً بـ `ABORTED`، يشغّل التحقق الحتمي بمهلة كلية، وعند فشل تحقق حقيقي يدخل شفاءً مغلقاً محدوداً (`HEAL_MAX_ITERATIONS=2`، حتى 8 ملفات/500KB، إعادة تحقق إلزامية، رفض أي تغيير خارج أهداف التذكرة) ثم يعتمد الملفات ذرّياً أو يتراجع بالكامل؛ يبث `v6.ticket_progress`/`v6.ticket_complete`/`v6.batch_complete` ويعزل مراقبي SSE والتدقيق، ويسجّل كل مرحلة مع دليل خطوات التحقق (رمز الخروج/الإشارة/المدة/الاقتطاع/رمز الخطأ) في سجل التدقيق بما فيه `v6.healing`. |
 | orchestrator/verification.ts | محقق OS حتمي عبر عمليات فرعية بلا shell وبيئة معقّمة ومهلة كلية/خطوة وسقف مخرجات: `tsc --noEmit` + `node:test` لـ TypeScript، `py_compile` + `unittest` لبايثون، فحص/ترجمة/تشغيل لـ C/C++ بالمترجم نفسه المعلن في المخطط، و`JSON.parse` للأهداف JSON؛ يقتل شجرة العملية عند الإلغاء/المهلة عبر `killProcessTree` مع مهلة أمان، ويميّز `ABORTED` عن `VERIFICATION_TIMEOUT`، ويرفض الروابط الرمزية في كل مقطع مسار مع حصر `realpath` القانوني داخل المساحة، ويفشل مغلقاً عند الأوامر غير المسموحة أو غياب الأدوات (`VERIFICATION_TOOL_MISSING`) أو عدم تشغيل اختبارات (`NO_TESTS_RAN`). |
+| orchestrator/core_laws.ts | القوانين الأساسية الأربعة الحتمية: اكتمال المواصفة، تنفيذ محلي فقط، سياق محدود بميزانية الذاكرة، وصدق ادعاء التنفيذ/التحقق؛ الانتهاك يعيد `CoreLawReport` و`CoreLawError` (`CORE_LAWS_REJECTED`). |
+| orchestrator/omega_company_engine.ts | محرك شركة برمجيات محلية: مهندسو لغتين، مراجعات خبراء، كاسر أمان ثابت، شفاء اختياري، `maxDurationMs`/`EXECUTION_TIMEOUT`، وفحص القوانين والذاكرة قبل `VERIFIED`. |
+| orchestrator/omega_math_and_polyglot.ts | تقييم معادلات حتمي آمن، فحص Assembly ساكن يرفض التعليمات المحظورة، سجل مهندسين متعددي المسارات، وبناء تقرير شركة متعدد اللغات. |
+| orchestrator/omega_project_blueprint.ts | يولّد مخطط مشروع حتمياً (اسم، لغات، مخرجات متوقعة، `maxDurationMs`) من `kind`/`name`/`idea`/`languages`. |
+| orchestrator/omega_standalone_builder.ts | باني standalone offline: عشرة أنواع أهداف وقوالب لأكثر من 45 لغة/تقنية، يفرض القوانين والذاكرة ثم يكتب ذرّياً عبر مجلد staging وإعادة تسمية، ويعيد `BUILT_AND_VERIFIED` أو `FAIL_CLOSED` بلا أي سحابة. |
+| orchestrator/omega_artifact_runner.ts | يتحقق من ملف دخول داخل مشروع (رفض المسار الخارج) ويشغّله محلياً عند الطلب ضمن ميزانية وذاكرة. |
+| orchestrator/omega_workspace_verifier.ts | يفحص مساحة العمل المولّدة (عدد الملفات/البايتات ونتائج كاسر الأمان) قبل اعتماد `VERIFIED_END_TO_END`. |
+| orchestrator/omega_company_cli.ts | CLI يحوّل JSON إلى `buildSoftwareCompanySystem` ويطبع التقرير بـ exit 0/1. |
+| orchestrator/omega_full_pipeline_cli.ts | CLI الأنبوب الكامل: مخطط → بناء standalone → تحقق مساحة العمل → كتابة `BUILD_REPORT.json`. |
+| orchestrator/omega_studio_cli.ts | محلل وسائط CLI (`--kind/--name/--idea/--langs`) ونقطة دخول `buildStandaloneTarget`. |
 | enterprise/deep_tech_divisions.ts | 7 أقسام R&D عميقة، تصنيف حتمي، وخطة معمارية إلزامية بثلاث طبقات. |
 | re_lab/binary_inspector.ts | رؤوس ثنائية/برمجية، إنتروبيا، نصوص، فك حزم بروتوكول مع CRC-16 وحارس مسار. |
 | solution_catalog.ts | 24 نطاق حل emits حزمة كاملة قابلة للتحقق. |
@@ -117,7 +133,7 @@ genesis-omega/
 | voice/voice_dialogue.ts | كشف لغة المتحدث، توجيه نوايا حتمي (أمر عمل/مستودع/إصلاح/لغة/دكتور/ملخص) وحوار محلي عبر `local_synthesis` بفشل مغلق. |
 | voice/offline_stt.ts | تفريغ صوتي محلي اختياري (Whisper/Vosk) بسقف بايتات وبيئة معقّمة و`STT_NOT_CONFIGURED`. |
 | voice/voice_process.ts | تطهير بيئة العمليات الفرعية وإدارة حمولة الصوت وامتداداته. |
-| `*.test.ts` | 36 ملف اختبار تغطي 205 حالة (آخر تشغيل: 205 ناجح، 0 فاشل). |
+| `*.test.ts` | 43 ملف اختبار تغطي 295 حالة (آخر تشغيل على Windows: 291 ناجح، 4 متخطّاة POSIX، 0 فاشل). |
 | `playwright.config.ts` + `e2e/studio.spec.ts` | 16 اختبار متصفح E2E منفصلة عن `npm test`. |
 
 ## مكوّنات الواجهة
@@ -157,4 +173,6 @@ genesis-omega/
 14. v5: أوامر العمل العميقة تُصنَّف تلقائياً إلى 7 أقسام وتحصل على خطة ثلاثية الطبقات؛ `/api/re/inspect-binary` يفحص الملف بمسار حارسى وكاش SHA-256 ويسجّل النتيجة في `audit_ledger`، و`/api/re/decode-frame` يفك الحزم حسب مخطط حقول صريح مع تحقق CRC-16.
 15. v6: `GET /api/commercial/blueprints` يعرض كتالوج المخططات الثمانية، و`POST /api/commercial/proposal` يعيد عرضاً ثلاثي العملات بالعربية والإنجليزية مع قيد في `audit_ledger`، و`POST /api/commercial/build` يجسّد المخطط إلى `projects/` بحارس مسار، ثم `decomposer` يقطّع المهمة إلى شرائح مايكر وينفّذها عبر `local_synthesis` → `llama-bridge` بلا أي سحابة، مع بث `work_order` على SSE وقيد `commercial.build` في السجل.
 16. v6 الجزء 2: `GET /api/fleet/agents` و`GET /api/fleet/capabilities` يعرضان 25 متخصصاً ومصفوفة القدرات؛ `POST /api/fleet/route` يوجّه المهمة ثنائية اللغة حتمياً إلى فرقة ويبني برومبتات محدودة؛ `POST /api/fleet/dispatch` ينفّذ حتى `maxStages` مراحل عبر `local_synthesis` → `llama-bridge` (advisory بتحقق اقتباسات بلا كتابة/تنفيذ، وimplement ببوابات صارمة وكتابة ذرّية بعد النجاح فقط) مع بث `work_order` وتدقيق `fleet.route`/`fleet.stage`/`fleet.dispatch_complete`. تعرض لوحة `EnterpriseView.tsx` (`enterprise-fleet`) القدرات والمتخصصين وتوجّه المهام وتستدعي التوزيع في اللغتين، مع فشل مغلق في الواجهة عند غياب مساحة العمل أو ملفات الهدف لوضع implement.
-17. v6 الجزء 3: `POST /api/v6/execute-ticket` و`POST /api/v6/execute-batch` يتحققان أولاً من مساحة العمل الحقيقية داخل الجذور المسموحة ثم المخطط والخطة والتذكرة وملفات الهدف قبل أي استدعاء نموذج؛ ينفّذ `v6_pipeline` كل تذكرة في نسخة معزولة تحت `os.tmpdir()` عبر `dispatcher` (`local_synthesis` → `llama-bridge`، صفر سحابة)، ثم `verification` يشغّل فحص الصياغة والاختبارات فعلياً، وبعد النجاح فقط تُكتب الملفات ذرّياً وتُرفع `verificationRan: true`؛ أي فشل بوابة أو تحقق يستدعي تراجعاً ذرّياً كاملاً. تُبثّ المراحل routing → local_generation → security_syntax_gates → deterministic_verification → accept/rollback على `work_order` وتُسجَّل في `audit_ledger` مع دليل خطوات التحقق، وتعرض `EnterpriseView` شريط تقدم حياً لكل تذكرة. يمرّر المساران إلغاء اتصال العميل (`res.close` إن لم ينتهِ الرد) كـ `AbortSignal` إلى خط الأنابيب فيتحول إلى `ABORTED` مع تراجع كامل، وتُحوَّل المهلة الكلية للتحقق داخلياً إلى `VERIFICATION_TIMEOUT` مع قتل شجرة العملية؛ استثناءات مراقبي SSE/التدقيق معزولة، والتنظيف عند الإقلاع يشمل `omega-v6-sandbox-*`.
+17. v6 الجزء 3: `POST /api/v6/execute-ticket` و`POST /api/v6/execute-batch` يتحققان أولاً من مساحة العمل الحقيقية داخل الجذور المسموحة ثم المخطط والخطة والتذكرة وملفات الهدف قبل أي استدعاء نموذج؛ ينفّذ `v6_pipeline` كل تذكرة في نسخة معزولة تحت `os.tmpdir()` عبر `dispatcher` (`local_synthesis` → `llama-bridge`، صفر سحابة)، ثم `verification` يشغّل فحص الصياغة والاختبارات فعلياً، وبعد النجاح فقط تُكتب الملفات ذرّياً وتُرفع `verificationRan: true`؛ أي فشل بوابة أو تحقق يستدعي تراجعاً ذرّياً كاملاً. عند فشل تحقق حقيقي (لا فشل بوابة أمان/صياغة) يحاول `healer` إصلاحاً حتمياً داخل مساحة مرشحة معزولة بحدود صارمة (جولتان، 6 مرشحات لكل جولة، 8 ملفات/500KB، 6 مراحل تحقق) ثم يعيد التحقق الإلزامي؛ يُقبل الإصلاح فقط إن بقي داخل أهداف التذكرة ونجح التحقق، ويُسجَّل `v6.healing` بدليل المحاولات، وإلا يبقى الخطأ الأصلي مع تراجع كامل. تُبثّ المراحل routing → local_generation → security_syntax_gates → deterministic_verification → accept/rollback على `work_order` وتُسجَّل في `audit_ledger` مع دليل خطوات التحقق، وتعرض `EnterpriseView` شريط تقدم حياً لكل تذكرة. يمرّر المساران إلغاء اتصال العميل (`res.close` إن لم ينتهِ الرد) كـ `AbortSignal` إلى خط الأنابيب فيتحول إلى `ABORTED` مع تراجع كامل، وتُحوَّل المهلة الكلية للتحقق داخلياً إلى `VERIFICATION_TIMEOUT` مع قتل شجرة العملية؛ استثناءات مراقبي SSE/التدقيق معزولة، والتنظيف عند الإقلاع يشمل `omega-v6-sandbox-*`.
+18. عزل OS: `sandbox_runner`/`spawnIsolated` يشغّلان العملية المولّدة عبر Job Object (Windows) أو `bwrap` (Linux) أو `sandbox-exec` (macOS) مع `network: 'isolated'` افتراضياً و`'host'` صراحةً للمعاينة الحية؛ probe إقلاع فعلي يفشل بـ `SANDBOX_UNAVAILABLE` عند غياب الأداة أو فشلها، و`os_sandbox.test.ts` و`omega.test.ts` يشغّلان e2e حقيقياً في CI على Linux/macOS مع `OMEGA_REQUIRE_SANDBOX_E2E=1`.
+19. الباني المستقل offline (v6.1): `omega_studio_cli` / `omega_full_pipeline_cli` / `omega_company_cli` و`scripts/omega_run.ps1` تمر عبر `omega_project_blueprint` → `omega_standalone_builder` → `omega_workspace_verifier` مع `MemoryBudgetGuard` (2GiB/512KiB/1MiB) و`core_laws` (اكتمال المواصفة، محلي فقط، سياق محدود، صدق التنفيذ) وقوالب متعددة اللغات؛ الكتابة ذرّية (staging ثم rename) وأي انتهاك يعيد `FAIL_CLOSED` بلا كتابة.

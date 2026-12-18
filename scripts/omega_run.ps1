@@ -10,9 +10,21 @@
 
 $ErrorActionPreference = 'Stop'
 
+function Assert-NativeExit {
+  param([string]$Step)
+  if ($LASTEXITCODE -ne 0) {
+    Write-Error "$Step failed with exit code $LASTEXITCODE"
+    exit $LASTEXITCODE
+  }
+}
+
 Write-Host "==> 1) Checking ai_pipeline.ts integrity..." -ForegroundColor Cyan
-$touched = git diff --name-only 22ca7cb..HEAD -- src/lib/ai_pipeline.ts
-if ($touched) {
+$touched = @()
+$touched += git diff --name-only 22ca7cb..HEAD -- src/lib/ai_pipeline.ts
+$touched += git diff --name-only -- src/lib/ai_pipeline.ts
+$touched += git diff --cached --name-only -- src/lib/ai_pipeline.ts
+$touched = @($touched | Where-Object { $_ })
+if ($touched.Count -gt 0) {
   Write-Error "ABORT: src/lib/ai_pipeline.ts was modified!"
   exit 1
 }
@@ -20,8 +32,9 @@ if ($touched) {
 if ($Mode -eq 'test' -or $Mode -eq 'full') {
   Write-Host "==> 2) Running TypeScript check (tsc --noEmit)..." -ForegroundColor Cyan
   npx tsc --noEmit
+  Assert-NativeExit 'tsc --noEmit'
 
-  Write-Host "==> 3) Running all unit tests..." -ForegroundColor Cyan
+  Write-Host "==> 3) Running targeted offline-builder test subset (6 files, not the full npm test suite)..." -ForegroundColor Cyan
   npx tsx --test `
     src/lib/runtime/memory_guard.test.ts `
     src/lib/orchestrator/omega_company_engine.test.ts `
@@ -29,6 +42,7 @@ if ($Mode -eq 'test' -or $Mode -eq 'full') {
     src/lib/orchestrator/omega_company_cli.test.ts `
     src/lib/orchestrator/omega_standalone_builder.test.ts `
     src/lib/orchestrator/omega_full_pipeline.test.ts
+  Assert-NativeExit 'targeted offline-builder tests'
 }
 
 if ($Mode -eq 'build' -or $Mode -eq 'full') {
@@ -38,6 +52,7 @@ if ($Mode -eq 'build' -or $Mode -eq 'full') {
     --name $Name `
     --idea $Idea `
     --langs $Langs
+  Assert-NativeExit 'full autonomous pipeline'
 }
 
 Write-Host "==> DONE: Offline pipeline verified cleanly." -ForegroundColor Green

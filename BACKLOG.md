@@ -12,6 +12,7 @@
 | تشغيل كل النطاقات الـ24 | مؤجل | قرار «3 مشاريع لا 24»؛ ثلاثة قوالب تكفي | توسّع العمل إلى مستخدمين آخرين |
 | ربط llama-bridge بخط الإنتاج | ✅ منجز عبر `local_synthesis.ts` و`server.ts` دون تعديل `ai_pipeline.ts` | الجسر يعمل بفشل مغلق؛ الثابت يمنع لمس الملف القديم | — |
 | ~~عزل OS (Job Objects)~~ | ✅ منجز | `CREATE_BREAKAWAY_FROM_JOB` + `CREATE_SUSPENDED` + قتل الأحفاد | — |
+| ~~عزل OS على Linux/macOS~~ | ✅ منجز | `bwrap` على Linux و`sandbox-exec` (Seatbelt) على macOS مع `network: 'isolated'` افتراضي و`host` صريح للمعاينة الحية فقط، probe إقلاع و`SANDBOX_UNAVAILABLE` عند الغياب/الفشل، وتحقّق CI إلزامي عبر `OMEGA_REQUIRE_SANDBOX_E2E=1` (مع بقاء قراءة ملفات المضيف مسموحة و`sandbox-exec` مهجورة لدى Apple) | — |
 | ~~rate limit عام~~ | ✅ منجز | 120/دقيقة، تحقق فعلي 200/200/429 | — |
 | ~~منع 0.0.0.0 بدون مفتاح~~ | ✅ منجز | `INSECURE_BINDING` مع اختبار يفشل فعلياً | — |
 | وسم gemini-fallback | مؤجل | الاستدعاءات الحالية لم تُوسم بعد | قرار صريح بإعادة هيكلة مسارات Gemini |
@@ -19,6 +20,7 @@
 | CI يشغّل doctor | ✅ منجز | `doctor --ci`: 4 بوابات تُنفَّذ و5 تُعلَن كمتخطاة | — |
 | لوحة قياسات | ✅ منجز | `DashboardView` يرسم من `/api/status` و`/api/projects` | — |
 | مفتاح لغة إنجليزية | ✅ منجز | 632 مفتاحاً عربية/إنجليزية مع RTL/LTR (تشمل لوحة فرقة المتخصصين وخط أنابيب v6) | — |
+| ~~باني standalone offline والقوانين الأساسية~~ | ✅ منجز | 10 أنواع أهداف + أكثر من 45 قالب لغة، `core_laws.ts`، `MemoryBudgetGuard` (2GiB/512KiB/1MiB)، شفاء مغلق محدود في `v6_pipeline` و`omega_run.ps1`؛ الحدود في `LIMITATIONS.md` §12 | — |
 
 ## قاعدة التعامل مع هذا الملف
 

@@ -11,12 +11,14 @@ sh scripts/bootstrap.sh --pull-models    # يسحب النماذج صراحةً 
 npm install
 cp .env.example .env.local   # أضف GEMINI_API_KEY اختيارياً للتوليد السحابي
 npm run dev                  # http://127.0.0.1:3000
-npm test                     # 205 اختبار وحدة/تكامل
+npm test                     # 295 حالة: 291 ناجح + 4 POSIX متخطّاة على Windows
 npm run test:e2e             # 16 اختبار متصفح حقيقية (Playwright)
 npm run check                # lint + test + secrets + doctor
 ```
 
 - **ترخيص وحوكمة:** [MIT License](LICENSE) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md). `ai_pipeline.ts` منطقة محظورة التعديل؛ كل استنتاج محلي يمر عبر `local_synthesis.ts` → `llama-bridge.generate()`.
+- **عزل OS:** Windows Job Object لدورة حياة العملية فقط، وLinux `bwrap` وmacOS Seatbelt يمنعان الكتابة خارج مساحة العمل والشبكة افتراضياً (`isolated`)، مع `host` صريح للمعاينة الحية فقط؛ التفاصيل والقيود في [docs/sandbox-threat-model.md](docs/sandbox-threat-model.md) و[LIMITATIONS.md](LIMITATIONS.md).
+- **باني standalone offline:** 10 أنواع أهداف وأكثر من 45 قالب لغة/تقنية مع قوانين أساسية وحد ذاكرة صارم وواجهات CLI — انظر [Offline standalone builder & polyglot suite](#offline-standalone-builder--polyglot-suite-v61).
 - **مشروع v5 الحقيقي:** [Industrial Digital Twin](projects/industrial-digital-twin/README.md) — C++17 + Python + HMI بثلاث طبقات وبناء/اختبار فعلي على OS.
 - **بدون مفتاح Gemini:** يعمل الاستوديو بالكامل عبر النماذج المحلية (Ollama) والمسار الحتمي.
 - **تشغيل محلي أولاً:** `OMEGA_LOCAL_FIRST=1 npm run dev`
@@ -291,7 +293,7 @@ curl -X POST http://localhost:3000/api/fleet/dispatch \
 
 ## v6 End-to-End Orchestrator (Part 3)
 
-`src/lib/orchestrator/v6_pipeline.ts` links the commercial factory (Part 1) to the specialist fleet (Part 2) in a fail-closed loop. Both endpoints are rate-limited, validate the real workspace inside allowed roots before any blueprint/ticket/model work, validate supplied plans fail-closed (allowed/unique phases, every ticket assigned once to its own phase, phase `fileCount` equals unique ticket files, and `dependsOn` only referencing earlier non-self tickets), clone the workspace into an isolated directory under `os.tmpdir()` (symlinks/junctions rejected, canonical `realpath` confinement), dispatch each micro-ticket in `implement` mode via `local_synthesis` → `llama-bridge` with zero cloud fallback, run **real deterministic OS verification** (TypeScript `tsc --noEmit` + `node:test`, Python `py_compile` + `unittest`, C/C++ syntax/compile/run with the blueprint's own compiler, JSON parse), and atomically commit accepted files with byte-snapshot rollback on any failure. Verification enforces an overall wall-clock deadline mapped precisely to `VERIFICATION_TIMEOUT`, distinguishes caller aborts as `ABORTED`, rejects symlinks at every path segment, kills the full process tree on cancellation, and reports explicit `NO_TESTS_RAN`/`VERIFICATION_TOOL_MISSING`/syntax failures. Client disconnects on both HTTP routes propagate an `AbortSignal`; aborts before dispatch, verification or commit roll back atomically with `ABORTED` and write nothing. SSE/audit observers are isolated, and audit outcomes embed compact per-step verification evidence (exit code, signal, duration, truncation, error code).
+`src/lib/orchestrator/v6_pipeline.ts` links the commercial factory (Part 1) to the specialist fleet (Part 2) in a fail-closed loop. Both endpoints are rate-limited, validate the real workspace inside allowed roots before any blueprint/ticket/model work, validate supplied plans fail-closed (allowed/unique phases, every ticket assigned once to its own phase, phase `fileCount` equals unique ticket files, and `dependsOn` only referencing earlier non-self tickets), clone the workspace into an isolated directory under `os.tmpdir()` (symlinks/junctions rejected, canonical `realpath` confinement), dispatch each micro-ticket in `implement` mode via `local_synthesis` → `llama-bridge` with zero cloud fallback, run **real deterministic OS verification** (TypeScript `tsc --noEmit` + `node:test`, Python `py_compile` + `unittest`, C/C++ syntax/compile/run with the blueprint's own compiler, JSON parse), and atomically commit accepted files with byte-snapshot rollback on any failure. Verification enforces an overall wall-clock deadline mapped precisely to `VERIFICATION_TIMEOUT`, distinguishes caller aborts as `ABORTED`, rejects symlinks at every path segment, kills the full process tree on cancellation, and reports explicit `NO_TESTS_RAN`/`VERIFICATION_TOOL_MISSING`/syntax failures. When deterministic verification genuinely fails (not security/syntax gates), a **bounded closed-loop healing** pass runs the deterministic `healer.ts` candidates inside the sandbox (`HEAL_MAX_ITERATIONS=2`, 6 candidates per iteration, ≤8 changed files and ≤500KB, ≤6 verification stages), accepts the healed state only if every changed file stays within the ticket's target files and a mandatory fresh re-verification passes, and otherwise returns the original error code with full rollback; every decision is recorded in the audit ledger as `v6.healing` with per-attempt evidence. Client disconnects on both HTTP routes propagate an `AbortSignal`; aborts before dispatch, verification or commit roll back atomically with `ABORTED` and write nothing. SSE/audit observers are isolated, and audit outcomes embed compact per-step verification evidence (exit code, signal, duration, truncation, error code).
 
 ```bash
 curl -X POST http://localhost:3000/api/v6/execute-ticket \
@@ -302,13 +304,34 @@ curl -X POST http://localhost:3000/api/v6/execute-batch \
   -d '{"blueprintId":"web-saas-rbac","workspaceDir":"data/workspaces/commercial/web-saas-rbac"}'
 ```
 
-- `POST /api/v6/execute-ticket` — executes one ticket end-to-end. Progress events `v6.ticket_progress`, `v6.ticket_complete` and `v6.batch_complete` are published on the `work_order` SSE topic; every phase (`v6.route`, `v6.local_generation`, `v6.security_syntax_gates`, `v6.verification`, `v6.accept`/`v6.rollback`, `v6.ticket_complete`) is recorded in the audit ledger with compact verification-step evidence. `verificationRan` is `true` only after real verification passes and the files are committed. Client disconnect aborts in-flight work and rolls back atomically; an exceeded overall verification deadline closes with `VERIFICATION_TIMEOUT` while caller cancellation closes with `ABORTED`.
+- `POST /api/v6/execute-ticket` — executes one ticket end-to-end. Progress events `v6.ticket_progress`, `v6.ticket_complete` and `v6.batch_complete` are published on the `work_order` SSE topic; every phase (`v6.route`, `v6.local_generation`, `v6.security_syntax_gates`, `v6.verification`, `v6.healing` when triggered, `v6.accept`/`v6.rollback`, `v6.ticket_complete`) is recorded in the audit ledger with compact verification-step evidence. `verificationRan` is `true` only after real verification passes and the files are committed. Client disconnect aborts in-flight work and rolls back atomically; an exceeded overall verification deadline closes with `VERIFICATION_TIMEOUT` while caller cancellation closes with `ABORTED`.
 - `POST /api/v6/execute-batch` — decomposes the blueprint, validates every ticket's target files and routing up front, then executes sequentially and stops on the first failed ticket or caller abort while keeping previously accepted commits; the failing ticket is rolled back atomically and an abort between tickets reports `ABORTED`.
 - The **أوامر الشركة** tab includes the `enterprise-v6` panel with a live per-ticket progress bar (`routing → local_generation → security_syntax_gates → deterministic_verification → accept/rollback`), bilingual Arabic/English labels and fail-closed client errors.
 
+## Offline standalone builder & polyglot suite (v6.1)
+
+An offline-only horizontal build layer ships in `src/lib/orchestrator/` with no cloud path and no changes to `src/lib/ai_pipeline.ts`:
+
+- `src/lib/orchestrator/core_laws.ts` — four deterministic core laws enforced fail-closed (`CORE_LAWS_REJECTED`): complete specification, local-only execution (rejects cloud SDK/API references and `allowCloud`), bounded context, and truthful execution (no verified claim without executed evidence).
+- `src/lib/runtime/memory_guard.ts` — `MemoryBudgetGuard` defaults to a **2 GiB RSS** ceiling, **512 KiB** single-payload limit and **1 MiB** context-slice budget; violations throw explicit codes (`MEMORY_BUDGET_EXCEEDED`, `PAYLOAD_LIMIT_EXCEEDED`, `CONTEXT_LIMIT_EXCEEDED`), and non-finite readings fail closed.
+- `src/lib/orchestrator/omega_standalone_builder.ts` — `buildStandaloneTarget` supports **10 target kinds** (`project`, `app`, `program`, `server`, `website`, `script`, `code`, `data`, `math`, `assembly`) and deterministic starter templates for **more than 45 languages/technologies**; writes to a staging directory then atomically renames, and returns `BUILT_AND_VERIFIED` or `FAIL_CLOSED` with a rejection code.
+- `src/lib/orchestrator/omega_math_and_polyglot.ts` + `omega_company_engine.ts` — safe deterministic equation evaluation (no `eval`), static Assembly verification (section + forbidden-opcode checks), multi-language engineer assignments, and security-breaker checks; `omega_workspace_verifier.ts` scans the generated workspace (payload limits + static security patterns), while `omega_artifact_runner.ts` optionally runs a `.py` or Node-compatible entry.
+- CLIs: `omega_studio_cli.ts` (build one target), `omega_full_pipeline_cli.ts` (blueprint → build → workspace verify → `BUILD_REPORT.json`), and `omega_company_cli.ts` (sample JSON → `VERIFIED`/`FAIL_CLOSED` report with exit 0/1).
+
+```bash
+npx tsx src/lib/orchestrator/omega_studio_cli.ts --kind server --name local-svc --idea "خادم محلي" --langs "JavaScript"
+npx tsx src/lib/orchestrator/omega_full_pipeline_cli.ts --kind server --name local-svc --idea "خادم محلي" --langs "JavaScript,Python"
+npx tsx src/lib/orchestrator/omega_company_cli.ts
+powershell -ExecutionPolicy Bypass -File scripts/omega_run.ps1 -Mode test   # tsc + 6 builder test files + ai_pipeline guard
+powershell -ExecutionPolicy Bypass -File scripts/omega_run.ps1 -Mode build  # run full pipeline
+powershell -ExecutionPolicy Bypass -File scripts/omega_run.ps1 -Mode full   # both
+```
+
+Default output goes to the git-ignored `generated_targets/` directory. `omega_run.ps1` is a focused subset and does not replace `npm run check`. Limits (starter stubs, no per-language compilation in the builder, process-wide RSS guard, host-read caveats) are documented in [LIMITATIONS.md](LIMITATIONS.md) §12 and the archived notes in [docs/standalone-builder-ar.md](docs/standalone-builder-ar.md).
+
 ## Verification & integrity policy
 
-- `npm test` runs **every** unit/integration test file under `src/lib/*.test.ts` (36 files, 205 cases, including real Python/C v6 verification, abort/timeout semantics, plan DAG validation, observer isolation and symlink/junction rejection). Browser tests are separate: `npm run test:e2e` (16 cases, including the v5 bilingual RE lab, the v6 fleet panel and the v6 pipeline validation/panel flow). It is the
+- `npm test` runs **every** unit/integration test file under `src/lib/**/*.test.ts` (43 files, 295 cases: 291 pass + 4 POSIX sandbox cases skipped on Windows only, 0 fail; the 4 cases are enforced in Linux/macOS CI with `OMEGA_REQUIRE_SANDBOX_E2E=1`, covering real `bwrap`/`sandbox-exec` isolation, including real Python/C v6 verification, bounded closed-loop healing, abort/timeout semantics, plan DAG validation, observer isolation and symlink/junction rejection). Browser tests are separate: `npm run test:e2e` (16 cases, including the v5 bilingual RE lab, the v6 fleet panel and the v6 pipeline validation/panel flow). It is the
   canonical check; `npm run lint` / `npx tsc --noEmit` must also pass with zero errors.
 - Verification reports count **only tests the OS runner actually executed**. When no test
   suite exists in a generated project, the report says so explicitly instead of inventing
@@ -392,6 +415,12 @@ npm run test:auth
 - Generated sandbox processes receive a sanitized environment: keys matching
   `API_KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL`, `AUTH`, etc. are removed before
   spawning, so `GEMINI_API_KEY` never reaches user-authored code.
+- OS sandboxing is fail-closed (`SANDBOX_UNAVAILABLE` if unavailable): Windows uses a Job Object
+  for process-tree lifetime only (no file/network policy); Linux uses `bwrap` and macOS uses
+  `sandbox-exec` (Seatbelt) with writes confined to the workspace and `network: 'isolated'` as
+  the default. `network: 'host'` is used explicitly by `sandbox_runner` for live loopback
+  preview only; host filesystem reads remain allowed on POSIX and `sandbox-exec` is deprecated
+  by Apple — see [docs/sandbox-threat-model.md](docs/sandbox-threat-model.md).
 - Watch paths inside OS system roots (`C:\Windows`, `Program Files`, `/etc`, …) are rejected,
   and relative paths with drive qualifiers (`C:`) are refused by the path guard.
 
