@@ -31,3 +31,6 @@ backups/
 !.env.example
 
 generated_targets/
+
+# Scratch live-test scripts: local probes only, never committed.
+.tmp-live-*.mjs
