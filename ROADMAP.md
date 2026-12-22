@@ -211,14 +211,14 @@ npm run lint && npm test
 
 ## 13. خطة الشركة البرمجية — الحالة الآن
 
-> أرقام الأقسام 13–14 لقطات تاريخية وقت كتابتها؛ المصدر الحالي المعتمد للأرقام هو `INVENTORY.md` والقسم 15 أدناه (آخر تحديث 2026-12-19).
+> أرقام الأقسام 13–14 لقطات تاريخية وقت كتابتها؛ المصدر الحالي المعتمد للأرقام هو `INVENTORY.md` والقسم 15 أدناه (آخر تحديث 2026-12-22).
 
 الشركة هنا تعني **نظاماً قابلاً للتدقيق والتكرار**، لا فريقاً ولا نشراً سحابياً. الأساس جاهز:
 
 | الركن | الحالة | الدليل |
 |---|---|---|
 | هوية وإصدار | ✅ | `package.json` → `genesis-omega@1.0.0`, author `Bashar` |
-| مستودع وتاريخ | ✅ | 115 التزاماً حتى `346cf00` (تحصين قراءة POSIX وميزانية خرائط ملفات v6) |
+| مستودع وتاريخ | ✅ | 116 التزاماً حتى `53ce1fd` (طبقات الأعمال الأربع + الحفظ الدائم + لوحة التشغيل) |
 | بوابات جودة | ✅ | `npm run check` → `critical 9/9`, `npm test` → 386 حالة (382 ناجح + 4 POSIX متخطّاة على Windows)، E2E 18/18، و`npm run pre-delivery` → `PRE_DELIVERY_READY` |
 | طبقات الأعمال الأربع | ✅ | استقبال وتسعير (`intake`)، حزمة تسليم واعتماد بشري (`release`)، فوترة وطلبات تغيير وملكية (`billing`)، ودعم SLA وإغلاق CI وما قبل التسليم (`support`) — مع سطح تشغيل HTTP `/api/agency/*` في `src/lib/agency_routes.ts`، وحفظ دائم في `data/agency-*.json` عبر `src/lib/agency_store.ts`، ولوحة تشغيل ثنائية اللغة `src/components/AgencyView.tsx` — `docs/business-operations-layers.md` |
 | أمان حدودي | ✅ | `INSECURE_BINDING`, rate limit, check-secrets، Job Object (Windows) و`bwrap`/Seatbelt (POSIX) مع قصر القراءة على المسارات المنسّقة وworkspace و`network: 'isolated'` افتراضياً |

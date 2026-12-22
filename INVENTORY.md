@@ -1,16 +1,16 @@
 # INVENTORY — جرد الملفات والاختبارات
 
-هذا السجل مولّد من أوامر فعلية، لا من تقدير. آخر تحديث: 2026-12-19 (إضافة طبقات الأعمال الأربع: الاستقبال، حزمة التسليم والاعتماد، الفوترة وطلبات التغيير، والدعم وإغلاق CI، مع سطح تشغيل HTTP لجميع الطبقات في `src/lib/agency_routes.ts`، وحفظ دائم للسجلات في `data/agency-*.json` عبر `src/lib/agency_store.ts`، ولوحة تشغيل ثنائية اللغة `src/components/AgencyView.tsx`، واختبار Playwright للّوحة).
+هذا السجل مولّد من أوامر فعلية، لا من تقدير. آخر تحديث: 2026-12-22 (إضافة طبقات الأعمال الأربع: الاستقبال، حزمة التسليم والاعتماد، الفوترة وطلبات التغيير، والدعم وإغلاق CI، مع سطح تشغيل HTTP لجميع الطبقات في `src/lib/agency_routes.ts`، وحفظ دائم للسجلات في `data/agency-*.json` عبر `src/lib/agency_store.ts`، ولوحة تشغيل ثنائية اللغة `src/components/AgencyView.tsx`، واختبار Playwright للّوحة) — كل هذا مُلتزم في `53ce1fd`.
 
 ## طريقة الجرد
 
 ```
-git ls-files | Measure-Object -Line          → 192 ملفاً متتبعاً + 30 ملفاً جديداً بانتظار هذا الالتزام = 222
-Get-ChildItem -Path src/lib -Recurse -Filter *.test.ts | Measure-Object → 56 ملف اختبار على القرص (43 منها متتبعة، والـ13 الباقية تُضاف مع الالتزام)
+git ls-files | Measure-Object -Line          → 222 ملفاً متتبعاً (192 قبل هذا الالتزام + 30 أُضيفت فيه)
+Get-ChildItem -Path src/lib -Recurse -Filter *.test.ts | Measure-Object → 56 ملف اختبار على القرص، كلها متتبَّعة
 npm test                                     → 386 حالة: 382 ناجح / 0 فاشل / 4 متخطّاة على Windows
 npm run test:e2e                             → 18 pass / 0 fail (Playwright chromium)
 npm run build                                → dist ناجح
-npm run check:secrets                        → SECRETS_OK findings=0 scanned=192
+npm run check:secrets                        → SECRETS_OK findings=0 scanned=222
 npm run doctor                               → critical 9/9
 npm run doctor -- --ci                       → critical 4/4 + 5 متخطّاة معلنة
 npm run pre-delivery                         → PRE_DELIVERY_READY (check + build + e2e + secrets، exit 0)
@@ -19,7 +19,7 @@ npm run ci:closure                           → CI_CLOSURE_OPEN عند غياب
 
 الحالات الأربع المتخطّاة على Windows هي حالات عزل POSIX في `os_sandbox.test.ts` (bwrap/sandbox-exec)؛ تُشغَّل إلزامياً في CI على Linux وmacOS عبر `OMEGA_REQUIRE_SANDBOX_E2E=1` ولا تُتخطّى صامتاً.
 
-فرق العدّ بين «متتبَّع» و«على القرص» مقصود: الملفات غير المُلتزمة بعد (`src/lib/upload_guard.ts` و`upload_guard.test.ts` و`.tmp-live-*.mjs` وملفات الطبقات الأربع ولوحة `AgencyView.tsx`) تُغطّيها الاختبارات لكنها خارج `git ls-files`، ولذلك يظهر الجدول أدناه 56 ملف اختبار على القرص مقابل 43 متتبَّعاً حالياً (13 ملف اختبار يضيفها هذا التغيير، تصبح 56 بعد الالتزام).
+كل ملفات الاختبار الخمسة والستون متتبَّعة الآن بعد `53ce1fd`؛ الملفات الوحيدة الخارجة عن `git ls-files` هي سكربتات `.tmp-live-*.mjs` المؤقتة، فلا تُعدّ ضمن الجرد ولا تُلتزم ولا يفحصها مسح الأسرار.
 
 ## توزيع الملفات المتتبعة
 
@@ -34,7 +34,7 @@ npm run ci:closure                           → CI_CLOSURE_OPEN عند غياب
 | `.github` | 1 | `workflows/ci.yml` — مهمة `verify` (Ubuntu + bwrap) ومهمة `verify-macos-sandbox` (macOS + Seatbelt) مع `OMEGA_REQUIRE_SANDBOX_E2E=1`. |
 | `e2e` | 1 | `studio.spec.ts` — 18 اختبار متصفح حقيقية عبر Playwright (منها مختبر v5 ثنائي اللغة، فرقة المتخصصين v6 مع توجيه حتمي وفشل مغلق، وخط أنابيب v6 الكامل مع تحقق مسبق بلا استدعاء نموذج، وحدود مسارات API، ولوحة العمليات التجارية التي تنشئ نطاقاً وحزمة إصدار وتذكرة دعم ثم تُنظّف سجلاتها من `data/`). |
 | `public` | 2 | أصول المنصة الأصلية. |
-| **المجموع** | **222** | 192 متتبَّعة + 30 ملفاً جديداً في هذا التغيير (`intake` 4، `release` 4، `billing` 3، `support` 8، `agency_flow.test.ts`، `agency_routes.ts`، `agency_routes.test.ts`، `agency_store.ts`، `agency_store.test.ts`، `AgencyView.tsx`، `upload_guard.ts`، `upload_guard.test.ts`، `pre_delivery_check.ts`، `ci_closure_report.ts`، `docs/business-operations-layers.md`)؛ المجموع بعد الالتزام يساوي 222 (باستثناء ملفي `.tmp-live-*.mjs` المؤقتين). |
+| **المجموع** | **222** | كلها متتبَّعة بعد `53ce1fd` (192 قبله + 30 ملفاً جديداً: `intake` 4، `release` 4، `billing` 3، `support` 8، `agency_flow.test.ts`، `agency_routes.ts`، `agency_routes.test.ts`، `agency_store.ts`، `agency_store.test.ts`، `AgencyView.tsx`، `upload_guard.ts`، `upload_guard.test.ts`، `pre_delivery_check.ts`، `ci_closure_report.ts`، `docs/business-operations-layers.md`)؛ ملفا `.tmp-live-*.mjs` المؤقتان خارج الجرد. |
 
 ## سجل الاختبارات (56 ملفاً / 386 حالة)
 
@@ -104,7 +104,7 @@ npm run lint         → tsc --noEmit
 npm test             → 386 حالة: 382 ناجح + 4 متخطّاة على Windows (POSIX)
 npm run test:e2e     → 18/18 (Playwright)
 npm run build        → vite build ناجح
-npm run check:secrets→ SECRETS_OK findings=0 scanned=192
+npm run check:secrets→ SECRETS_OK findings=0 scanned=222
 npm run doctor       → critical 9/9
 npm run doctor -- --ci → critical 4/4 · 5 skipped (مُعلن)
 npm run check        → lint + test + secrets + doctor
