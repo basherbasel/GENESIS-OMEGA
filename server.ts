@@ -17,6 +17,15 @@ import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 import { synthesizeProject } from './src/lib/ai_pipeline';
 import { assertSecureBinding } from './src/lib/binding_guard';
+import {
+  GEMINI_FALLBACK_SOURCE,
+  cloudEgressTag,
+  createGeminiClient,
+  geminiFallbackDisabledBody,
+  geminiFallbackStatus,
+  isGeminiFallbackEnabled,
+  safeGeminiError,
+} from './src/lib/gemini_fallback';
 import { geminiModel } from './src/lib/gemini_models';
 import {
   discoverEndpoints,
@@ -279,16 +288,10 @@ const runtimeTelemetry = {
 };
 
 function getAiClient(): GoogleGenAI | null {
-  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
-  if (!apiKey) return null;
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
+  // Cloud fallback is opt-in: GEMINI_API_KEY alone is not enough (see
+  // src/lib/gemini_fallback.ts). Returns null when disabled so every caller
+  // degrades to the local/deterministic path without touching the network.
+  return createGeminiClient(process.env);
 }
 
 function getGovernorStats(): GovernorStats {
@@ -547,7 +550,7 @@ async function runPipelineSynthesis(params: {
       } else {
         console.warn(`[LocalSynthesis] ${localOut.errorCode || 'PROCESS_FAILED'}: ${localOut.error || 'no files'}`);
       }
-    } else {
+    } else if (isGeminiFallbackEnabled()) {
       const aiOut = await synthesizeProject({
         title: params.title,
         prompt: params.prompt,
@@ -561,6 +564,10 @@ async function runPipelineSynthesis(params: {
         synthesisEngine = aiOut.engine === 'ollama' ? 'ollama-local' : 'gemini-ai';
         aiSummaryNote = aiOut.architectureSummary ? ` (${aiOut.architectureSummary.slice(0, 120)})` : '';
       }
+    } else {
+      // Cloud synthesis is opt-in (GEMINI_API_KEY + OMEGA_GEMINI_FALLBACK=1).
+      // Without it no network call is made and the deterministic scaffold stands.
+      console.warn('[GeminiFallback] disabled: set OMEGA_GEMINI_FALLBACK=1 to allow cloud synthesis; keeping deterministic scaffold.');
     }
   }
 
@@ -1739,7 +1746,10 @@ code{background:#020617;padding:2px 6px;border-radius:4px;color:#38bdf8}</style>
   // 1. System Status, Asymmetric Routing & EcoResourceGovernor
   app.get('/api/status', (_req, res) => {
     const governor = getGovernorStats();
-    const hasGemini = Boolean((process.env.GEMINI_API_KEY || '').trim());
+    const fallbackStatus = geminiFallbackStatus();
+    // Capabilities report what will actually run: the cloud model only counts
+    // when the fallback is explicitly enabled, not merely configured.
+    const hasGemini = fallbackStatus.enabled;
     const piperStatus = piperTts.status();
     const availableModels = AVAILABLE_MODELS.map((m) => ({
       ...m,
@@ -1750,7 +1760,8 @@ code{background:#020617;padding:2px 6px;border-radius:4px;color:#38bdf8}</style>
       activeRouting: resolveAsymmetricRouting(governor),
       availableModels,
       ecosystemsCount: Object.keys(ECOSYSTEM_CATALOG).length,
-      geminiConfigured: hasGemini,
+      geminiConfigured: fallbackStatus.configured,
+      geminiFallback: { enabled: fallbackStatus.enabled, reason: fallbackStatus.reason },
       localModels: {
         online: localModelStatus.online,
         baseUrl: localModelStatus.baseUrl,
@@ -2483,7 +2494,10 @@ code{background:#020617;padding:2px 6px;border-radius:4px;color:#38bdf8}</style>
 
     store.projects.unshift(project);
     saveStore(store);
-    res.status(201).json({ project });
+    res.status(201).json({
+      project,
+      source: project.synthesisEngine === 'gemini-ai' ? GEMINI_FALLBACK_SOURCE : 'local',
+    });
   });
 
   app.post('/api/projects/upload', async (req, res) => {
@@ -2644,10 +2658,9 @@ code{background:#020617;padding:2px 6px;border-radius:4px;color:#38bdf8}</style>
     const eco = ECOSYSTEM_CATALOG[project.ecosystemKey] || ECOSYSTEM_CATALOG.python;
     const routing = project.routingUsed || resolveAsymmetricRouting(governor);
     const isLocal = isLocalModelId(routing.builder_alpha);
-    if (!isLocal && !(process.env.GEMINI_API_KEY || '').trim()) {
-      res.status(503).json({
-        error: 'مفتاح GEMINI_API_KEY غير مضبوط؛ اختر نموذجاً محلياً في توزيع النماذج أو اضبط المفتاح.',
-      });
+    if (!isLocal && !isGeminiFallbackEnabled()) {
+      // Fail closed: cloud synthesis needs the key AND the explicit opt-in.
+      res.status(503).json(geminiFallbackDisabledBody());
       return;
     }
 
@@ -2662,7 +2675,7 @@ code{background:#020617;padding:2px 6px;border-radius:4px;color:#38bdf8}</style>
 
     if (!aiOut.usedGemini && !aiOut.usedLocal) {
       res.status(502).json({
-        error: aiOut.error || 'لم يُرجع النموذج ملفات برمجية صالحة.',
+        error: aiOut.error ? safeGeminiError(aiOut.error) : 'لم يُرجع النموذج ملفات برمجية صالحة.',
       });
       return;
     }
@@ -2688,7 +2701,11 @@ code{background:#020617;padding:2px 6px;border-radius:4px;color:#38bdf8}</style>
       `تطوير الملفات عبر ${aiOut.engine === 'ollama' ? 'Ollama المحلي' : 'Gemini'} (${aiOut.modelUsed}) — التراجع الذري: ${rollbackOutcome.rollback.applied ? 'مُفعّل' : 'مُعتمد'}`,
     );
     saveStore(store);
-    res.json({ project, synthesis: aiOut });
+    res.json({
+      project,
+      synthesis: aiOut,
+      ...(aiOut.usedGemini ? cloudEgressTag() : { source: 'local' }),
+    });
   });
 
   app.post('/api/projects/:id/retry', async (req, res) => {
@@ -3361,7 +3378,7 @@ code{background:#020617;padding:2px 6px;border-radius:4px;color:#38bdf8}</style>
             }
           }
         } catch (err) {
-          console.warn('Gemini cognitive dialogue error, keeping local cognitive response:', err);
+          console.warn('Gemini cognitive dialogue error, keeping local cognitive response:', safeGeminiError(err));
         }
       }
     }
@@ -3399,6 +3416,7 @@ code{background:#020617;padding:2px 6px;border-radius:4px;color:#38bdf8}</style>
       mindset,
       uiCommand,
       engineSource,
+      source: engineSource === 'gemini-cognitive' ? GEMINI_FALLBACK_SOURCE : 'local',
       pendingSuggestion: store.cognitive.pendingSuggestion,
       audio_url: audioUrl,
       neural_tts: piperTts.status(),
@@ -3434,6 +3452,7 @@ code{background:#020617;padding:2px 6px;border-radius:4px;color:#38bdf8}</style>
           audioUrl: toVoiceAudioUrl(wavPath),
           mimeType: 'audio/wav',
           engine: 'piper-neural-offline',
+          source: 'local',
           neural_tts: piperTts.status(),
         });
         return;
@@ -3485,11 +3504,12 @@ code{background:#020617;padding:2px 6px;border-radius:4px;color:#38bdf8}</style>
         audioBase64: base64Audio,
         mimeType: 'audio/wav',
         engine: 'gemini-neural-cloud',
+        source: GEMINI_FALLBACK_SOURCE,
         neural_tts: piperTts.status(),
       });
     } catch (err) {
       res.status(502).json({
-        error: err instanceof Error ? err.message : 'تعذر توليد الصوت عبر Gemini TTS.',
+        error: safeGeminiError(err) || 'تعذر توليد الصوت عبر Gemini TTS.',
       });
     }
   });

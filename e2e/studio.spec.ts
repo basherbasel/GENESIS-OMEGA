@@ -37,6 +37,20 @@ test('لوحة القياسات تعرض عدد المشاريع القادم م
   await expect(page.getByText('حالة المضيف والتوجيه')).toBeVisible();
 });
 
+test('المسار السحابي معطّل افتراضياً ويظهر حالته /api/status', async ({ request }) => {
+  const res = await request.get('/api/status');
+  const status = (await res.json()) as {
+    geminiFallback?: { enabled: boolean; reason: string };
+    geminiConfigured?: boolean;
+    capabilities?: { cognitiveModel: string };
+  };
+  // Local-first invariant: without the explicit opt-in the cloud path stays
+  // closed even if a key happens to be configured on the host.
+  expect(status.geminiFallback?.enabled).toBe(false);
+  expect(['missing-key', 'opt-in-required']).toContain(status.geminiFallback?.reason);
+  expect(status.capabilities?.cognitiveModel).toBe('deterministic-nlu');
+});
+
 test('نموذج إنشاء مشروع يعرض حقول التوليد العصبي والتوزيع', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'مشروع جديد' }).click();
