@@ -99,6 +99,35 @@ async function main(): Promise<void> {
     }),
   );
 
+  checks.push(
+    hostOnly('defaultModel in models.config.json', () => {
+      const item = 'defaultModel in models.config.json';
+      let defaultModel = '';
+      try {
+        const raw = fs.readFileSync(path.join(root, 'models.config.json'), 'utf-8');
+        defaultModel = String((JSON.parse(raw) as { defaultModel?: unknown }).defaultModel ?? '').trim();
+      } catch (err) {
+        return {
+          item,
+          ok: false,
+          detail: `models.config.json unreadable: ${err instanceof Error ? err.message : String(err)}`,
+        };
+      }
+      if (!defaultModel) {
+        return { item, ok: false, detail: 'models.config.json declares no defaultModel' };
+      }
+      const listed = run('ollama', ['list'], root);
+      const ok = listed.ok && listed.output.includes(defaultModel);
+      return {
+        item,
+        ok,
+        detail: ok
+          ? `${defaultModel} present (models.config.json)`
+          : `${defaultModel} missing from ollama list — set defaultModel in models.config.json to an installed model`,
+      };
+    }),
+  );
+
   let freeBytes = 0;
   try {
     const stat = fs.statfsSync(root);

@@ -9,7 +9,7 @@
 sh scripts/bootstrap.sh                  # Node≥20 + Ollama + install + doctor + check
 sh scripts/bootstrap.sh --pull-models    # يسحب النماذج صراحةً فقط عند الطلب
 npm install
-cp .env.example .env.local   # أضف GEMINI_API_KEY اختيارياً للتوليد السحابي
+cp .env.example .env         # أضف GEMINI_API_KEY اختيارياً للتوليد السحابي (dotenv يقرأ .env فقط)
 npm run dev                  # http://127.0.0.1:3000
 npm test                     # 386 حالة: 382 ناجح + 4 POSIX متخطّاة على Windows
 npm run test:e2e             # 18 اختبار متصفح حقيقية (Playwright)
@@ -41,7 +41,7 @@ View your app in AI Studio: https://ai.studio/apps/32d8febd-36c0-45ba-bb01-9c2d3
 
 1. Install dependencies:
    `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
+2. Set the `GEMINI_API_KEY` in [.env](.env) to your Gemini API key
 3. Run the app:
    `npm run dev`
 
@@ -150,7 +150,10 @@ curl -X POST http://localhost:3000/api/solutions/generate \
 ```
 
 Each generated bundle contains the real implementation, unit/self tests, `README.md`,
-`SETUP_GUIDE.md`, `.env.example`, a locked-down `.gitignore`, and a CI workflow. The
+a generated `SETUP_GUIDE.md` (written into the bundle by `src/lib/solution_catalog.ts` — it is
+not a file in this repository), `.env.example`, a locked-down `.gitignore`, and a CI workflow.
+For this repository's own documentation see [OPS.md](OPS.md), [ARCHITECTURE.md](ARCHITECTURE.md),
+[LIMITATIONS.md](LIMITATIONS.md) and [docs/](docs/). The
 `/api/solutions/generate` response includes a `verification` object produced by the same
 OS-level verifier used for projects — it reports only tests that actually ran.
 
