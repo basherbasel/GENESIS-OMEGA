@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ClipboardList, FileCheck2, LifeBuoy, Receipt, RefreshCw } from 'lucide-react';
 
 import { t, type Language, type TranslationKey } from '../lib/i18n';
@@ -64,14 +64,25 @@ export const AgencyView: React.FC<AgencyViewProps> = ({ language }) => {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  /**
+   * One AbortController for the panel's lifetime: every request it issues is
+   * cancelled on unmount, so a slow response can never write state afterwards.
+   */
+  const [session] = useState(() => new AbortController());
+  /** Monotonic load id: a slower earlier response never clobbers a newer one. */
+  const loadSeq = useRef(0);
+
   const refresh = useCallback(async () => {
+    const seq = ++loadSeq.current;
+    const { signal } = session;
     try {
       const [intakeRes, packRes, ledgerRes, ticketRes] = await Promise.all([
-        fetch('/api/agency/intake'),
-        fetch('/api/agency/release/packs'),
-        fetch('/api/agency/ledger'),
-        fetch('/api/agency/support/tickets'),
+        fetch('/api/agency/intake', { signal }),
+        fetch('/api/agency/release/packs', { signal }),
+        fetch('/api/agency/ledger', { signal }),
+        fetch('/api/agency/support/tickets', { signal }),
       ]);
+      if (seq !== loadSeq.current) return; // superseded: drop the stale payload
       if (!intakeRes.ok || !packRes.ok || !ledgerRes.ok || !ticketRes.ok) {
         throw new Error(t(language, 'agency.loadError'));
       }
@@ -81,11 +92,16 @@ export const AgencyView: React.FC<AgencyViewProps> = ({ language }) => {
       setTickets(((await ticketRes.json()) as { tickets: SupportTicket[] }).tickets);
       setError(null);
     } catch (err) {
+      // An aborted load is expected (unmount / superseded), not an error.
+      if (seq !== loadSeq.current || (err instanceof Error && err.name === 'AbortError')) return;
       setError(err instanceof Error ? err.message : t(language, 'agency.loadError'));
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
-  }, [language]);
+  }, [language, session]);
+
+  // Cancel every in-flight request when the panel unmounts.
+  useEffect(() => () => session.abort(), [session]);
 
   useEffect(() => {
     void refresh();
@@ -93,15 +109,15 @@ export const AgencyView: React.FC<AgencyViewProps> = ({ language }) => {
     // unknown id anyway, so a failure degrades to a plain text input.
     void (async () => {
       try {
-        const res = await fetch('/api/commercial/blueprints');
+        const res = await fetch('/api/commercial/blueprints', { signal: session.signal });
         if (!res.ok) return;
         const body = (await res.json()) as { blueprints?: BlueprintOption[] };
         if (Array.isArray(body.blueprints)) setBlueprints(body.blueprints);
       } catch {
-        /* keep the text input fallback */
+        /* aborted or unreachable: keep the text input fallback */
       }
     })();
-  }, [refresh]);
+  }, [refresh, session]);
 
   /* ------------------------------------------------------------- intake */
 
