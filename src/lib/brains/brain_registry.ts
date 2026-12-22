@@ -6,7 +6,7 @@
  * is imported: inference always goes through local_synthesis -> llama-bridge.
  */
 
-import { isLocalModelId } from '../local_models';
+import { hasInstalledTag, isLocalModelId } from '../local_models';
 
 export type BrainRole = 'architect' | 'coder' | 'healer' | 'auditor';
 
@@ -93,10 +93,11 @@ export function resolveBrainModel(role: BrainRole, installedModelIds: ReadonlySe
   const profile = BRAIN_PROFILES[role];
   const dedicated = DEDICATED_BRAIN_TAGS[role];
   // v4: dedicated tags are used only when Ollama actually reports them; they
-  // never become a silent fallback for a missing local brain.
-  if (installedModelIds.has(dedicated)) return dedicated;
+  // never become a silent fallback for a missing local brain. Ollama reports
+  // custom tags with an implicit `:latest`, so compare normalized tags.
+  if (hasInstalledTag(installedModelIds, dedicated)) return dedicated;
   const catalogIds = profile.preferredModelIds.filter((id) => id !== dedicated);
-  const match = catalogIds.find((id) => installedModelIds.has(id) && isLocalModelId(id));
+  const match = catalogIds.find((id) => hasInstalledTag(installedModelIds, id) && isLocalModelId(id));
   const fallback = catalogIds.find((id) => isLocalModelId(id));
   return match || fallback || 'qwen2.5-coder:3b';
 }

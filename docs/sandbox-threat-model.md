@@ -54,9 +54,31 @@ Apple تعتبر `sandbox-exec` واجهة مهجورة وقد تزيلها في
 
 الإنهاء best-effort: `killProcessTree`/`taskkill /T /F` قد يتأثر بسباقات إعادة استخدام PID، والاعتماد الأساسي يبقى على Job Object ومجموعة العمليات. لا يُعد هذا حداً أمنياً صلباً ضد عمليات ترفض الإنهاء.
 
+## فجوة القراءة المتبقية (Read Gap)
+
+<!-- read-gap: documented -->
+
+**الحالة:** موثَّقة منذ التزام `346cf00` (قصر قراءة POSIX + ميزانية خرائط ملفات v6) ولم تُغلَق بعد. هذا القسم هو المرجع الآلي لبوابة الإغلاق `src/lib/support/ci_closure.ts`.
+
+ما تزال قابلاً للقراءة رغم قصر политикات السماح:
+
+1. **أسرار داخل المسارات المسموحة.** القصر يمنع القراءة *خارج* القائمة لا داخلها؛ أي ملف داخل `/usr` أو `/opt/homebrew` أو `/Library/Developer` أو جذر `node_modules` أو workspace أو `readOnlyPaths` التي يمرّرها المستدعي يبقى مقروءاً.
+2. **بيانات وصفية وشهادات إلزامية.** `/etc/passwd` و`/etc/group` و`/hosts` و`resolv.conf` و`ssl`/`ca-certificates` و`localtime` داخل `/private/etc` (وعلى Linux داخل مجموعة `/etc` المنسّقة) مسموحة لأن NSS وTLS لا يعملان بدونها.
+3. **الأجهزة.** `/dev/null` و`/dev/zero` و`/dev/random` و`/dev/urandom` و`/dev/tty` و`/dev/fd` تقبل القراءة بحكم اتصالها المباشر بالنواة.
+4. **الشبكة في وضع `host`.** المعاينة الحيّة تشارك شبكة المضيف، فيصبح الوصول إلى الخدمات المحلية ممكناً رغم بقاء قصر الملفات.
+5. **Windows.** لا فجوة قراءة *محدَّدة* لأن العزل لا يقيّد الملفات أصلاً؛ Job Object يقتصر على عمر العمليات وشجرتها.
+
+**كيفية إغلاق الفجوة (قواعد تشغيل):**
+
+- تشغيل `verify` و`verify-macos-sandbox` بلون أخضر على التزام يساوي `346cf00` أو يليه، مع توثيق رقم تشغيل CI.
+- الاحتفاظ بالعلامة `<!-- read-gap: documented -->` أعلاه وذكر `346cf00` داخل هذا الملف؛ تقرير `evaluateCiClosure` لا يعطي `closed: true` إلا عند توفّر الاثنين معاً.
+- رفض أي تسليم يعتمد على عزل الملفات على Windows، وحصر `host` في المعاينة الحيّة وحدها.
+- عدم وضع أسرار داخل أي مسار مسموح، وعدم تمرير `readOnlyPaths` واسعة من المستدعي.
+
 ## حالة التحقق
 
 - Windows (2026-12-18): `npm test` → 298 حالة في 43 ملف اختبار: 294 ناجح، 0 فاشل، 4 حالات POSIX في `os_sandbox.test.ts` متخطّاة صراحةً؛ `os_sandbox.test.ts` = 15 حالة (11 ناجحة + 4 متخطّاة). ويغطي e2e الخادم الحقيقي عبر `sandbox_runner`.
+- Windows (2026-12-19، بعد طبقات الأعمال الأربع وسطح HTTP لها): `npm test` → 360 حالة (356 ناجح، 0 فاشل، 4 حالات POSIX متخطّاة صراحةً)، `npm run test:e2e` → 17/17، `npm run pre-delivery` → `PRE_DELIVERY_READY` (check + build + e2e + secrets). بوابة الإغلاق `npm run ci:closure` (`src/lib/support/ci_closure.ts`) لا تُغلق الحلقة ما لم يسجّل كل من `verify` و`verify-macos-sandbox` تشغيلاً أخضر على `346cf00` أو بعده، مع بقاء علامة `<!-- read-gap: documented -->` وذكر `346cf00` في هذا الملف.
 - Linux (تحقق محلي عبر WSL Ubuntu 24.04، Node v22.14.0، `bwrap 0.9.0`، 2026-12-18): مع `OMEGA_REQUIRE_SANDBOX_E2E=1` مرّ `os_sandbox.test.ts` بـ 10 حالات و0 فشل و5 حالات Windows-only متخطّاة، بما فيه e2e حقيقي يثبت رفض الكتابة خارج workspace، ورفض قراءة سرّ من `/var/tmp`/المنزل، وقراءة `readOnlyPaths` مع منع الكتابة داخله، وقتل مجموعة العمليات. ومرّ اختبار `omega.test.ts` الحي (Python + SQLite تحت `bwrap` بجذر tmpfs فارغ مع `network: 'host'`) 1/1.
 - Linux/macOS CI: `.github/workflows/ci.yml` يثبّت `bubblewrap` ويشغّل probe صريحاً، ويشغّل مهمة `macos-latest` probe لـ `sandbox-exec` واختبارات `os_sandbox.test.ts` و`omega.test.ts`. المهمتان تضبطان `OMEGA_REQUIRE_SANDBOX_E2E=1`.
 - `os_sandbox.test.ts` يؤكد توفر العزل ويفشل بدل التخطي الصامت عند `OMEGA_REQUIRE_SANDBOX_E2E=1`، ويتحقق من بناء args الـ bwrap (جذر فارغ، مسارات منسّقة، لا `/` ولا منزل، `readOnlyPaths`، رفض `/`، الشبكة)، ومن ملف Seatbelt المحصور في القراءة والكتابة والشبكة، ويختبر e2e حقيقياً على Linux وmacOS لرفض قراءة/كتابة المضيف والسماح بـ `readOnlyPaths` للقراءة فقط.

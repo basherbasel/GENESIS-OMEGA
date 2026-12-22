@@ -11,10 +11,14 @@ sh scripts/bootstrap.sh --pull-models    # يسحب النماذج صراحةً 
 npm install
 cp .env.example .env.local   # أضف GEMINI_API_KEY اختيارياً للتوليد السحابي
 npm run dev                  # http://127.0.0.1:3000
-npm test                     # 298 حالة: 294 ناجح + 4 POSIX متخطّاة على Windows
-npm run test:e2e             # 16 اختبار متصفح حقيقية (Playwright)
+npm test                     # 386 حالة: 382 ناجح + 4 POSIX متخطّاة على Windows
+npm run test:e2e             # 18 اختبار متصفح حقيقية (Playwright)
 npm run check                # lint + test + secrets + doctor
+npm run pre-delivery         # check + build + e2e + فحص الأسرار قبل تسليم عميل (exit 0/1)
+npm run ci:closure           # قائمة إغلاق verify-macos-sandbox على 346cf00 (exit 0/1)
 ```
+
+- **طبقات الأعمال الأربع:** استقبال وتسعير → حزمة تسليم باعتماد بشري → فوترة وطلبات تغيير وملكية → دعم SLA وإغلاق CI، كلها بفشل مغلق وبواجهة HTTP واحدة `/api/agency/*` — [docs/business-operations-layers.md](docs/business-operations-layers.md) و[OPS.md](OPS.md).
 
 - **ترخيص وحوكمة:** [MIT License](LICENSE) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md). `ai_pipeline.ts` منطقة محظورة التعديل؛ كل استنتاج محلي يمر عبر `local_synthesis.ts` → `llama-bridge.generate()`.
 - **عزل OS:** Windows Job Object لدورة حياة العملية فقط، وLinux `bwrap` وmacOS Seatbelt يحصران القراءة في مسارات النظام/سلسلة الأدوات المنسّقة وworkspace ويمنعان الكتابة خارج مساحة العمل والشبكة افتراضياً (`isolated`)، مع `host` صريح للمعاينة الحية فقط؛ التفاصيل والقيود في [docs/sandbox-threat-model.md](docs/sandbox-threat-model.md) و[LIMITATIONS.md](LIMITATIONS.md).
@@ -331,7 +335,7 @@ Default output goes to the git-ignored `generated_targets/` directory. `omega_ru
 
 ## Verification & integrity policy
 
-- `npm test` runs **every** unit/integration test file under `src/lib/**/*.test.ts` (43 files, 298 cases: 294 pass + 4 POSIX sandbox cases skipped on Windows only, 0 fail; the 4 cases are enforced in Linux/macOS CI with `OMEGA_REQUIRE_SANDBOX_E2E=1`, covering real `bwrap`/`sandbox-exec` read/write confinement, `readOnlyPaths`, real Python/C v6 verification, memory-budgeted workspace file maps in closed-loop healing, abort/timeout semantics, plan DAG validation, observer isolation and symlink/junction rejection). Browser tests are separate: `npm run test:e2e` (16 cases, including the v5 bilingual RE lab, the v6 fleet panel and the v6 pipeline validation/panel flow). It is the
+- `npm test` runs **every** unit/integration test file under `src/lib/**/*.test.ts` (56 files on disk, 386 cases: 382 pass + 4 POSIX sandbox cases skipped on Windows only, 0 fail; the 4 cases are enforced in Linux/macOS CI with `OMEGA_REQUIRE_SANDBOX_E2E=1`, covering real `bwrap`/`sandbox-exec` read/write confinement, `readOnlyPaths`, real Python/C v6 verification, memory-budgeted workspace file maps in closed-loop healing, abort/timeout semantics, plan DAG validation, observer isolation and symlink/junction rejection). Browser tests are separate: `npm run test:e2e` (18 cases, including the v5 bilingual RE lab, the v6 fleet panel, the v6 pipeline validation/panel flow and the business-operations panel that creates an intake, a release pack and a support ticket then purges them from `data/`). It is the
   canonical check; `npm run lint` / `npx tsc --noEmit` must also pass with zero errors.
 - Verification reports count **only tests the OS runner actually executed**. When no test
   suite exists in a generated project, the report says so explicitly instead of inventing

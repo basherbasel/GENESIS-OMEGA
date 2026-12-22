@@ -1,43 +1,52 @@
 # INVENTORY — جرد الملفات والاختبارات
 
-هذا السجل مولّد من أوامر فعلية، لا من تقدير. آخر تحديث: 2026-12-18 (بعد دمج PR #1، التحقق اللاحق، وتحصين قراءة POSIX وميزانية خريطة ملفات v6).
+هذا السجل مولّد من أوامر فعلية، لا من تقدير. آخر تحديث: 2026-12-19 (إضافة طبقات الأعمال الأربع: الاستقبال، حزمة التسليم والاعتماد، الفوترة وطلبات التغيير، والدعم وإغلاق CI، مع سطح تشغيل HTTP لجميع الطبقات في `src/lib/agency_routes.ts`، وحفظ دائم للسجلات في `data/agency-*.json` عبر `src/lib/agency_store.ts`، ولوحة تشغيل ثنائية اللغة `src/components/AgencyView.tsx`، واختبار Playwright للّوحة).
 
 ## طريقة الجرد
 
 ```
-git ls-files | Measure-Object -Line          → 192 ملفاً متتبعاً
-Get-ChildItem -Path src/lib -Recurse -Filter *.test.ts | Measure-Object → 43 ملف اختبار
-npm test                                     → 298 حالة: 294 ناجح / 0 فاشل / 4 متخطّاة على Windows
-npm run test:e2e                             → 16 pass / 0 fail (Playwright chromium)
+git ls-files | Measure-Object -Line          → 192 ملفاً متتبعاً + 30 ملفاً جديداً بانتظار هذا الالتزام = 222
+Get-ChildItem -Path src/lib -Recurse -Filter *.test.ts | Measure-Object → 56 ملف اختبار على القرص (43 منها متتبعة، والـ13 الباقية تُضاف مع الالتزام)
+npm test                                     → 386 حالة: 382 ناجح / 0 فاشل / 4 متخطّاة على Windows
+npm run test:e2e                             → 18 pass / 0 fail (Playwright chromium)
 npm run build                                → dist ناجح
 npm run check:secrets                        → SECRETS_OK findings=0 scanned=192
 npm run doctor                               → critical 9/9
 npm run doctor -- --ci                       → critical 4/4 + 5 متخطّاة معلنة
+npm run pre-delivery                         → PRE_DELIVERY_READY (check + build + e2e + secrets، exit 0)
+npm run ci:closure                           → CI_CLOSURE_OPEN عند غياب تشغيل أخضر لـ verify-macos-sandbox بعد 346cf00 (exit 1)
 ```
 
 الحالات الأربع المتخطّاة على Windows هي حالات عزل POSIX في `os_sandbox.test.ts` (bwrap/sandbox-exec)؛ تُشغَّل إلزامياً في CI على Linux وmacOS عبر `OMEGA_REQUIRE_SANDBOX_E2E=1` ولا تُتخطّى صامتاً.
+
+فرق العدّ بين «متتبَّع» و«على القرص» مقصود: الملفات غير المُلتزمة بعد (`src/lib/upload_guard.ts` و`upload_guard.test.ts` و`.tmp-live-*.mjs` وملفات الطبقات الأربع ولوحة `AgencyView.tsx`) تُغطّيها الاختبارات لكنها خارج `git ls-files`، ولذلك يظهر الجدول أدناه 56 ملف اختبار على القرص مقابل 43 متتبَّعاً حالياً (13 ملف اختبار يضيفها هذا التغيير، تصبح 56 بعد الالتزام).
 
 ## توزيع الملفات المتتبعة
 
 | المجلد | عدد الملفات | المحتوى |
 |---|---|---|
 | `(root)` | 28 | `server.ts`، إعدادات الحزمة (`package.json`/`package-lock.json`/`bun.lock`/`tsconfig.json`/`vite.config.ts`/`playwright.config.ts`/`index.html`/`metadata.json`/`models.config.json`)، 15 ملف توثيق `.md` (منها `INVENTORY.md`)، `LICENSE`، `.gitignore`، `.env.example`. |
-| `src` | 134 | `App.tsx`، `main.tsx`، `index.css`، 12 مكوّنات، و`src/lib` (119): 60 في الجذر + `brains` (7) + `commercial` (5) + `enterprise` (9) + `fleet` (5) + `orchestrator` (19) + `re_lab` (2) + `runtime` (5) + `security` (3) + `voice` (4)، منها 43 ملف اختبار (ضمن الـ 134). |
-| `scripts` | 9 | `backup.ts`, `restore.ts`, `doctor.ts`, `check-secrets.ts`, `windows_job_sandbox.ps1`, `bootstrap.ps1`, `bootstrap.sh`, `vosk_transcribe.mjs`, `omega_run.ps1`. |
-| `docs` | 2 | `docs/sandbox-threat-model.md` (نموذج تهديد العزل على OS) و`docs/standalone-builder-ar.md` (أرشيف ملاحظات الباني المستقل). |
+| `src` | 161 | `App.tsx`، `main.tsx`، `index.css`، 13 مكوّنات (منها `AgencyView.tsx` لوحة العمليات)، و`src/lib` (145): 67 في الجذر (منها `agency_routes.ts` و`agency_store.ts` و`agency_flow.test.ts`) + `brains` (7) + `commercial` (5) + `enterprise` (9) + `fleet` (5) + `orchestrator` (19) + `re_lab` (2) + `runtime` (5) + `security` (3) + `voice` (4) + `intake` (4) + `release` (4) + `billing` (3) + `support` (8)، منها 56 ملف اختبار (ضمن الـ 161). |
+| `scripts` | 11 | `backup.ts`, `restore.ts`, `doctor.ts`, `check-secrets.ts`, `windows_job_sandbox.ps1`, `bootstrap.ps1`, `bootstrap.sh`, `vosk_transcribe.mjs`, `omega_run.ps1`, `pre_delivery_check.ts`, `ci_closure_report.ts`. |
+| `docs` | 3 | `docs/sandbox-threat-model.md` (نموذج تهديد العزل على OS + قسم فجوة القراءة الموثَّق)، `docs/standalone-builder-ar.md` (أرشيف ملاحظات الباني المستقل)، و`docs/business-operations-layers.md` (مرجع طبقات الأعمال الأربع). |
 | `models` | 4 | `models/brains/Modelfile.architect|coder|healer|auditor` — قوالب Ollama متتبعة؛ الأوزان الثنائية مستبعدة. |
 | `projects` | 11 | `projects/industrial-digital-twin/` — مشروع v5 الحقيقي: C++17 core + Python bridge + HMI + OS tests. |
 | `.github` | 1 | `workflows/ci.yml` — مهمة `verify` (Ubuntu + bwrap) ومهمة `verify-macos-sandbox` (macOS + Seatbelt) مع `OMEGA_REQUIRE_SANDBOX_E2E=1`. |
-| `e2e` | 1 | `studio.spec.ts` — 16 اختبار متصفح حقيقية عبر Playwright (منها مختبر v5 ثنائي اللغة، فرقة المتخصصين v6 مع توجيه حتمي وفشل مغلق، وخط أنابيب v6 الكامل مع تحقق مسبق بلا استدعاء نموذج). |
+| `e2e` | 1 | `studio.spec.ts` — 18 اختبار متصفح حقيقية عبر Playwright (منها مختبر v5 ثنائي اللغة، فرقة المتخصصين v6 مع توجيه حتمي وفشل مغلق، وخط أنابيب v6 الكامل مع تحقق مسبق بلا استدعاء نموذج، وحدود مسارات API، ولوحة العمليات التجارية التي تنشئ نطاقاً وحزمة إصدار وتذكرة دعم ثم تُنظّف سجلاتها من `data/`). |
 | `public` | 2 | أصول المنصة الأصلية. |
+| **المجموع** | **222** | 192 متتبَّعة + 30 ملفاً جديداً في هذا التغيير (`intake` 4، `release` 4، `billing` 3، `support` 8، `agency_flow.test.ts`، `agency_routes.ts`، `agency_routes.test.ts`، `agency_store.ts`، `agency_store.test.ts`، `AgencyView.tsx`، `upload_guard.ts`، `upload_guard.test.ts`، `pre_delivery_check.ts`، `ci_closure_report.ts`، `docs/business-operations-layers.md`)؛ المجموع بعد الالتزام يساوي 222 (باستثناء ملفي `.tmp-live-*.mjs` المؤقتين). |
 
-## سجل الاختبارات (43 ملفاً / 298 حالة)
+## سجل الاختبارات (56 ملفاً / 386 حالة)
 
 | الملف | عدد الحالات | ما يغطيه |
 |---|---|---|
+| `agency_flow.test.ts` | 1 | تدفق الوكالة الكامل عبر الطبقات الأربع: استقبال → تسجيل عقد → رفض/قبول طلب تغيير → فاتورة → حزمة تسليم واعتماد بشري → تسليم → تذكرة دعم على الالتزام المسلَّم → قراءة وثيقة التهديد الحقيقية وإغلاق CI → بوابة ما قبل التسليم. |
+| `agency_routes.test.ts` | 13 | سطح HTTP للطبقات الأربع على مسار حقيقي (`express` + `fetch`): استقبال بحالة 201 وفشل مغلق `EMPTY_REQUEST`/`CONTRADICTORY_REQUEST` (400/422) مع حفظ السجل وقائمة وإعادة قراءة بالـid ورفض التكرار 409، حزمة إصدار وبوابة اعتماد (`SIGNOFF_BLOCKED`/`ALREADY_SIGNED`) مع حفظ الحزم وقائمة وإعادة اعتماد بالـid وتعارض 409 على بناء مختلف، دفتر العميل والمشروع وطلب التغيير (`OUT_OF_CONTRACT`/`INVALID_TRANSITION`/`NOT_FOUND`)، فواتير `draft→sent→paid` مع تصدير CSV وMarkdown، فحص حقوق الملكية (`IP_VIOLATION`)، تذاكر دعم مربوطة بالالتزام المسلَّم وانتقالات SLA، إغلاق CI بتشغيلات حقيقية (`OPEN`/`CLOSED`)، وقراءة كل السجلات بخادم ثانٍ فوق مجلد البيانات نفسه بعد إعادة التشغيل، وتسجيل كل تعديل في سجل التدقيق. |
+| `agency_store.test.ts` | 7 | مخزن مجموعة عام للطبقات: غياب الملف = مجموعة فارغة بلا إنشاء عند القراءة، `append` يصمد عبر إعادة تشغيل عملية جديدة دون ملف `.tmp`، رفض المعرّف المكرر، `put`/`remove` بفشل مغلق على معرّف مجهول، JSON تالف أو عقد أجنبي أو سجل مكسور كلها `CORRUPT_STORE`، سجل مرفوض لا يترك نصف مستند، وتهيئة مخزن باطلة `INVALID_INPUT`. |
 | `auth.test.ts` | 4 | جلسة HttpOnly، مقارنة ثابتة، خنق الدخول. |
+| `billing/billing_ledger.test.ts` | 8 | تسجيل عملاء ومشاريع بعقد تذاكر، آلة حالة المشاريع، طلبات تغيير تُربط بتذاكر العقد أو تُرفض `OUT_OF_CONTRACT`، فواتير بلا تخطّي للدورة، تصدير CSV مُهرَّب وMarkdown، فصل ملفات العميل `IP_VIOLATION`، ورفض سجل تالف. |
 | `binding_guard.test.ts` | 3 | رفض `HOST=0.0.0.0` بلا مفتاح بـ `INSECURE_BINDING`. |
-| `brains/brains.test.ts` | 5 | أربعة عقول حتمية، حل tags المخصصة `omega-*` عند التثبيت والرجوع إلى qwen، فهرسة لغات، ترقيع ذري، حظر سحابة. |
+| `brains/brains.test.ts` | 6 | أربعة عقول حتمية، حل tags المخصصة `omega-*` عند التثبيت والرجوع إلى qwen، فهرسة لغات، ترقيع ذري، حظر سحابة. |
 | `brains/dependency_graph.test.ts` | 4 | حل الاستيرادات عبر اللغات، كشف الدورات، ترتيب طوبولوجي، نطاق الانفجار وتقطيع محدود بالرموز. |
 | `commercial/commercial_core.test.ts` | 16 | تجسيد 8 مخططات تجارية بحارس مسار (رفض `..` ومسارات النظام والروابط الرمزية) ومانيفست SHA-256، تفكيك المهمة إلى 4 مراحل وشرائح DAG حتمية، تنفيذ مُحكم بفشل مغلق عبر الجسر المحلي، وتسعير ثلاث عملات (EGP/USD/SAR) بعرض عربي/إنجليزي. |
 | `dashboard_metrics.test.ts` | 3 | تجميع آمن للحالة الفارغة، درجات واختبارات، قياسات وإصلاح حقيقي. |
@@ -52,9 +61,11 @@ npm run doctor -- --ci                       → critical 4/4 + 5 متخطّاة
 | `healer.test.ts` | 5 | تشخيص ورقع وتحقق ورفض تحسين غير مُقاس. |
 | `job_queue.test.ts` | 3 | تسلسل المهام، فشل معزول، أحداث الحالة. |
 | `integrity.test.ts` | 5 | SHA-256 وحارس المسارات وتسريب المتغيرات. |
-| `i18n.test.ts` | 3 | اكتمال الترجمات (632 مفتاحاً عربية/إنجليزية تشمل لوحة فرقة المتخصصين وخط أنابيب v6)، التبديل والتنسيق، رفض لغة غير معروفة. |
+| `i18n.test.ts` | 3 | اكتمال الترجمات (715 مفتاحاً عربية/إنجليزية تشمل لوحة فرقة المتخصصين وخط أنابيب v6 ولوحة العمليات التجارية)، التبديل والتنسيق، رفض لغة غير معروفة. |
+| `intake/intake_engine.test.ts` | 9 | وثيقة نطاق داخل/خارج النطاق، حدود تذاكر v6 (ملفات/حجم/مسارات آمنة/اعتماديات للخلف)، حتمية المخرجات، رفض الطلبات الفارغة والمتناقضة سلوكياً (`EMPTY_REQUEST`/`CONTRADICTORY_REQUEST`)، مواعيد وميزانيات مستحيلة، وتصدير JSON/Markdown. |
+| `intake/intake_store.test.ts` | 4 | حفظ سجل النطاق على القرص: تدوير كامل بايتاً ببايت عبر إعادة تشغيل عملية جديدة مع الإبقاء على الطوابع الزمنية، توليد المعرّف من المحتوى فيصبح التكرار مرفوضاً، ورفض أي حقل مشتق مُعدَّل (سعر، سطر نطاق، طابع ناقص، معرّف قالب) بـ`CORRUPT_STORE`، وعقد أجنبي يُبلَّغ عنه كفساد. |
 | `llama-bridge.test.ts` | 4 | mutex، timeout 100ms، MODEL_NOT_FOUND، ABORTED. |
-| `local_models.test.ts` | 6 | كتالوج 34 نموذجاً، توجيه محلي، عميل Ollama، معرّفات Gemini. |
+| `local_models.test.ts` | 7 | كتالوج 34 نموذجاً، توجيه محلي، عميل Ollama، معرّفات Gemini. |
 | `local_synthesis.test.ts` | 3 | توليد عبر الجسر، رفض المسارات، فشل مغلق بلا سحابة. |
 | `omega.test.ts` | 16 | كتالوج 18 بيئة، SBOM، متحقق OS، مراقب، تصدير، sandbox حي (يفشل بدل التخطي الصامت عند `OMEGA_REQUIRE_SANDBOX_E2E=1`). |
 | `orchestrator/core_laws.test.ts` | 7 | القوانين الأساسية الأربعة (اكتمال المواصفة، تنفيذ محلي فقط، سياق محدود، صدق التنفيذ) ورفض السحابة/الدفع الزائد/ادعاء التنفيذ بلا دليل. |
@@ -68,6 +79,8 @@ npm run doctor -- --ci                       → critical 4/4 + 5 متخطّاة
 | `piper_tts.test.ts` | 6 | تخزين صوت SHA-256، prosody، اكتشاف النموذج، مسارات آمنة. |
 | `rate_limit.test.ts` | 3 | حد الطلبات، نوافذ مستقلة، رفض قيم باطلة. |
 | `re_lab/binary_inspector.test.ts` | 7 | رؤوس ELF/PE/Android/GPT/GGUF، إنتروبيا شانون، فك حزمة مع CRC-16، حارس المسار والروابط الرمزية، كاش SHA-256، تصنيف 7 أقسام و3 طبقات. |
+| `release/release_packager.test.ts` | 9 | حزمة تسليم بملخص تنفيذي وتقرير فحوص وتراجع ومخاطر، بوابة `evaluateReleaseGate` تمنع الجاهزية عند فشل/تخطّي/تحذير حرج أو اختبارات متسقة أو تراجع غير مُجرَّب أو خطر حرج، و`recordSignOff` يرمي `SIGNOFF_BLOCKED`/`ALREADY_SIGNED`. |
+| `release/release_store.test.ts` | 5 | حفظ حزم الإصدار: حزمة بلا اعتماد تُصمد عبر إعادة تشغيل ولا تعدّل، حزمة موقّعة تحفظ اعتمادها، المعرّف مشتق من المحتوى فيصبح بناء مختلف لـ(عنوان/إصدار/التزام) مكرراً مرفوضاً، وتدليس شهادة اعتماد فوق بوابة حمراء أو تزوير دليل الفحوص أو الملخص يُرفض بـ`CORRUPT_STORE`، وعقد أجنبي يُبلَّغ عنه كفساد. |
 | `routing.test.ts` | 3 | توجيه الأدوار، رفض الحقن، وجود النماذج المحلية. |
 | `runtime/memory_guard.test.ts` | 7 | حدود `MemoryBudgetGuard` الافتراضية (2GiB RSS، 512KiB payload، 1MiB context)، رفض التجاوز والتهيئة غير الصالحة والقراءة غير المنتهية، وتقطيع سياق محدود. |
 | `runtime/v4_runtime.test.ts` | 7 | حل العقول المخصصة، كشف هلوسة الاستيراد/الرموز، محرك JSON الصارم، ذاكرة SHA-256 مع إبطال ببايت واحد، ضاغط السياق، كاسر الركود، قتل شجرة العمليات وتنظيف المساحات القديمة بما فيها `omega-v6-sandbox-*`. |
@@ -76,6 +89,11 @@ npm run doctor -- --ci                       → critical 4/4 + 5 متخطّاة
 | `solution_catalog.test.ts` | 6 | 24 نطاقاً، تحديد، توليد، اختبارات فعلية (Python/Node) وتشغيل أدوات النظام عند توفرها. |
 | `store_repository.test.ts` | 3 | WAL، هجرة JSON، إعادة استيراد بعد restore، فشل مغلق لمرآة تالفة. |
 | `store_schema.test.ts` | 2 | قبول متجر صالح ورفض تالف بمخطط Zod. |
+| `support/ci_closure.test.ts` | 6 | إغلاق حلقة `verify-macos-sandbox` على `346cf00` فقط بتشغيل أخضر للوظيفتين، إبقاء الحلقة مفتوحة قبل التحصين، إرجاء الفشل الأقدم بتشغيل أخضر أحدث، رفض مراتب/التزامات غير معروفة، وتحقق علامة فجوة القراءة وذكر الأساس في وثيقة التهديد. |
+| `support/pre_delivery.test.ts` | 7 | جاهزية أربع مراحل أساسية، إسماع الفشل بالاسم، رفض إخفاء مرحلة أساسية `STAGE_NOT_RUN`، تحقق اختيار المراحل، احتواء استثناء المُشغّل، `fail-fast`، وعرض تقرير Markdown. |
+| `support/support_desk.test.ts` | 6 | ربط التذكرة بالإصدار والالتزام المسلَّم وساعة SLA، رفض commit غير حقيقي أو خطورة مجهولة، دورة حياة تطلب `resolution`، حساب التجاوز من الطوابع، مقاييس وبحث بالالتزام، وعرض جدول فارغ صريح. |
+| `support/support_store.test.ts` | 7 | حفظ تذاكر الدعم: تذكرة تُصمد عبر إعادة تشغيل مع إبقاء ساعة SLA، انتقال دورة الحياة يُخزَّن بأحداثه، تذكرة مغلقة تحفظ حلها، المعرّف المكرر مرفوض والمجهول يفشل مغلقاً، ورفض اختصار SLA أو حالة مجهولة أو إغلاق بلا حل أو تدليس أول حدث بـ`CORRUPT_STORE`، وعقد أجنبي يُبلَّغ عنه كفساد، وثبات نوع الخطأ الذي تطابقه الواجهة. |
+| `upload_guard.test.ts` | 4 | قبول خرائط ملفات صغيرة آمنة وقياس UTF-8 حقيقي، رفض تجاوز الحد للملف/الإجمالي/العدد، قراءة أحجام ZIP من البيانات المركزية بفشل مغلق، وحدود 512KiB الموثّقة. |
 | `voice/voice_dialogue.test.ts` | 12 | كشف اللغة، توجيه الأوامر، تنفيذ أو فشل مغلق، الحوار عبر الجسر، نماذج Piper، STT، ونوايا v3/v5 (رسم/سجل/تلوث/أقسام/فحص ثنائي/أمر طبقي). |
 | `watcher.test.ts` | 2 | رفض المسارات النظامية، قبول مجلد مؤقت حقيقي، وكشف تغيير SHA-256. |
 
@@ -83,13 +101,16 @@ npm run doctor -- --ci                       → critical 4/4 + 5 متخطّاة
 
 ```
 npm run lint         → tsc --noEmit
-npm test             → 298 حالة: 294 ناجح + 4 متخطّاة على Windows (POSIX)
-npm run test:e2e     → 16/16 (Playwright)
+npm test             → 386 حالة: 382 ناجح + 4 متخطّاة على Windows (POSIX)
+npm run test:e2e     → 18/18 (Playwright)
 npm run build        → vite build ناجح
 npm run check:secrets→ SECRETS_OK findings=0 scanned=192
 npm run doctor       → critical 9/9
 npm run doctor -- --ci → critical 4/4 · 5 skipped (مُعلن)
 npm run check        → lint + test + secrets + doctor
+npm run pre-delivery → PRE_DELIVERY_READY: check + build + e2e + secrets كلها خضراء (exit 1 عند أي فشل أو حذف مرحلة أساسية)
+npm run pre-delivery -- --json <path> --md <path> → تقرير جاهزية بصيغة JSON وMarkdown
+npm run ci:closure   → CI_CLOSURE_CLOSED عند تشغيل أخضر لـ verify وverify-macos-sandbox على 346cf00 أو بعده (وإلا CI_CLOSURE_OPEN + exit 1)
 npm run backup       → BACKUP_OK + MANIFEST
 npm run restore -- <dir> --yes → RESTORE_OK
 scripts/bootstrap.ps1 [-PullModels]  → BOOTSTRAP_OK (Windows)
@@ -117,6 +138,15 @@ POST /api/fleet/route            → توجيه حتمي لفرقة متخصصي
 POST /api/fleet/dispatch         → تنفيذ مُحكم advisory/implement محلياً + أحداث `work_order` وتدقيق
 POST /api/v6/execute-ticket      → تذكرة مايكر معزولة: توجيه حتمي → توليد محلي → بوابات أمان/صياغة → تحقق OS → اعتماد ذري أو تراجع (إلغاء اتصال العميل يُمرَّر كـ AbortSignal، والمهلة الكلية → `VERIFICATION_TIMEOUT`، وشفاء حتمي محدود عند فشل تحقق حقيقي)
 POST /api/v6/execute-batch       → خطة مايكر متتابعة تتوقف عند أول فشل أو إلغاء مع الإبقاء على الاعتمادات السابقة وأحداث `work_order`
+POST /api/agency/intake          → وثيقة نطاق + خطة تذاكر v6 + عرض سعر (JSON وMarkdown)؛ 400 `EMPTY_REQUEST` / 422 `CONTRADICTORY_REQUEST` · 201 وحفظ السجل · `GET /api/agency/intake[/:id]` للقراءة (404 مجهول، 409 تكرار)
+POST /api/agency/release/pack    → حزمة تسليم بتقرير بوابة `readyForDelivery` وتقرير اختبارات حقيقي؛ 201 وحفظ الحزمة · 200 لإعادة بناء مطابقة · 409 لبناء مختلف · `GET /api/agency/release/packs[/:id]`
+POST /api/agency/release/signoff → اعتماد بشري على الحزمة (بالـ`packId` أو بالجسم)؛ 422 `SIGNOFF_BLOCKED` أو `ALREADY_SIGNED`، 404 لمعرّف مجهول
+GET  /api/agency/ledger          → السجل الكامل + Markdown · `GET /api/agency/ledger.md` · `GET /api/agency/invoices/export.csv`
+POST /api/agency/clients | /projects | /projects/:id/advance | /change-requests | /invoices → دفتر الفوترة؛ 422 `OUT_OF_CONTRACT`/`INVALID_TRANSITION`، 404 `NOT_FOUND`
+POST /api/agency/ip-check        → فصل ملفات العميل عن قوالب النظام؛ 422 `IP_VIOLATION`
+POST /api/agency/support/tickets → تذكرة دعم على الإصدار والالتزام المسلَّم + `GET ?commit=` + `POST /:id/transition`
+POST /api/agency/ci-closure      → تقرير إغلاق CI من سجل git ووثيقة التهديد الحقيقية (+ `runs` اختيارية) → `report.closed`
+data/agency-intake.json · agency-release.json · agency-support.json · agency-ledger.json → حفظ دائم ذرّي (`.tmp` ثم `rename`) مع إعادة تحقق كل سجل عند القراءة وباء فشل `CORRUPT_STORE`
 scripts/bootstrap.sh --create-brains  → ollama create omega-{architect,coder,healer,auditor}
 ```
 
@@ -130,6 +160,8 @@ scripts/bootstrap.sh --create-brains  → ollama create omega-{architect,coder,h
 - `ARCHITECTURE.md` — شجرة + سطر لكل وحدة + تدفق بيانات.
 - `docs/sandbox-threat-model.md` — نطاق عزل Windows/Linux/macOS وقصر القراءة وسياسة الشبكة والقيود المتبقية، مع آخر تشغيل CI أخضر قبل تحصين القراءة `50187763868`، وتحقق Linux محلي عبر WSL، وانتظار تحقق macOS عبر CI بعد الدفع.
 - `docs/standalone-builder-ar.md` — أرشيف ملاحظات الباني المستقل.
+- `docs/business-operations-layers.md` — مرجع طبقات الأعمال الأربع (الاستقبال، حزمة التسليم والاعتماد، الفوترة وطلبات التغيير، والدعم وإغلاق CI) مع أوامر `npm run pre-delivery` و`npm run ci:closure` وجدول واجهة `/api/agency/*`.
+- `OPS.md` — قسم «طبقات الأعمال والتشغيل (تجاري)» بأوامر الطبقات الأربع وبوابة ما قبل التسليم وإغلاق CI وأمثلة `curl` على واجهة الوكالة.
 
 ## قاعدة التحديث
 

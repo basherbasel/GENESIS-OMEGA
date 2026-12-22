@@ -11,7 +11,7 @@
     "start": "node server.ts",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "tsx --test src/lib/*.test.ts src/lib/brains/*.test.ts src/lib/brains/dependency_graph.test.ts src/lib/commercial/*.test.ts src/lib/enterprise/*.test.ts src/lib/enterprise/peer_review_and_precision.test.ts src/lib/fleet/*.test.ts src/lib/orchestrator/*.test.ts src/lib/re_lab/*.test.ts src/lib/runtime/*.test.ts src/lib/security/*.test.ts src/lib/voice/*.test.ts",
+    "test": "tsx --test src/lib/*.test.ts src/lib/brains/*.test.ts src/lib/brains/dependency_graph.test.ts src/lib/commercial/*.test.ts src/lib/enterprise/*.test.ts src/lib/enterprise/peer_review_and_precision.test.ts src/lib/fleet/*.test.ts src/lib/orchestrator/*.test.ts src/lib/re_lab/*.test.ts src/lib/runtime/*.test.ts src/lib/security/*.test.ts src/lib/voice/*.test.ts src/lib/intake/*.test.ts src/lib/release/*.test.ts src/lib/billing/*.test.ts src/lib/support/*.test.ts",
     "test:piper": "tsx --test src/lib/piper_tts.test.ts",
     "test:omega": "tsx --test src/lib/omega.test.ts",
     "test:healer": "tsx --test src/lib/healer.test.ts",
@@ -22,6 +22,8 @@
     "backup": "tsx scripts/backup.ts",
     "restore": "tsx scripts/restore.ts",
     "check:secrets": "tsx scripts/check-secrets.ts",
+    "pre-delivery": "tsx scripts/pre_delivery_check.ts",
+    "ci:closure": "tsx scripts/ci_closure_report.ts",
     "check": "npm run lint && npm test && npm run check:secrets && npm run doctor",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { AgencyView } from './components/AgencyView';
 import { AuthGate } from './components/AuthGate';
 import { DashboardView } from './components/DashboardView';
 import { EnterpriseView } from './components/EnterpriseView';
@@ -487,6 +488,8 @@ export default function App() {
         <DashboardView projects={projects} governor={governor} activeRouting={activeRouting} language={language} />
       ) : activeView === 'enterprise' ? (
         <EnterpriseView language={language} />
+      ) : activeView === 'agency' ? (
+        <AgencyView language={language} />
       ) : activeView === 'vault' ? (
         <VaultView
           projects={projects}

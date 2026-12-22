@@ -86,9 +86,30 @@ export const LOCAL_CODING_MODELS: LocalCodingModel[] = [
 
 const LOCAL_IDS = new Set(LOCAL_CODING_MODELS.map((m) => m.id));
 
+/**
+ * Ollama reports implicit `:latest` suffixes while callers often use the bare
+ * tag. Normalize only for comparison; the original tag is still sent to Ollama.
+ */
+export function normalizeOllamaTag(tag: string): string {
+  const trimmed = tag.trim();
+  if (!trimmed) return trimmed;
+  return trimmed.includes(':') ? trimmed : `${trimmed}:latest`;
+}
+
+/** Treat `foo` and `foo:latest` as the same installed Ollama tag. */
+export function hasInstalledTag(installed: ReadonlySet<string>, tag: string): boolean {
+  const target = normalizeOllamaTag(tag);
+  if (!target) return false;
+  if (installed.has(tag) || installed.has(target)) return true;
+  for (const id of installed) {
+    if (normalizeOllamaTag(id) === target) return true;
+  }
+  return false;
+}
+
 export function isLocalModelId(id: string | undefined | null): boolean {
   if (!id) return false;
-  if (/^omega-(?:architect|coder|healer|auditor)$/.test(id)) return true;
+  if (/^omega-(?:architect|coder|healer|auditor)(?::latest)?$/.test(id)) return true;
   return LOCAL_IDS.has(id);
 }
 
@@ -130,8 +151,8 @@ export function recommendLocalRouting(
         m.minRamGb <= budget &&
         roles.every((r) => m.recommendedRoles.includes(r)),
     ).sort((a, b) => {
-      const ai = installedIds.has(a.id) ? 0 : 1;
-      const bi = installedIds.has(b.id) ? 0 : 1;
+      const ai = hasInstalledTag(installedIds, a.id) ? 0 : 1;
+      const bi = hasInstalledTag(installedIds, b.id) ? 0 : 1;
       if (ai !== bi) return ai - bi;
       const ar = preferReasoning && a.strengths.includes('reasoning') ? 0 : 1;
       const br = preferReasoning && b.strengths.includes('reasoning') ? 0 : 1;

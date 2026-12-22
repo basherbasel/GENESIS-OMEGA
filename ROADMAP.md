@@ -211,19 +211,20 @@ npm run lint && npm test
 
 ## 13. خطة الشركة البرمجية — الحالة الآن
 
-> أرقام الأقسام 13–14 لقطات تاريخية وقت كتابتها؛ المصدر الحالي المعتمد للأرقام هو `INVENTORY.md` والقسم 15 أدناه (آخر تحديث 2026-12-18).
+> أرقام الأقسام 13–14 لقطات تاريخية وقت كتابتها؛ المصدر الحالي المعتمد للأرقام هو `INVENTORY.md` والقسم 15 أدناه (آخر تحديث 2026-12-19).
 
 الشركة هنا تعني **نظاماً قابلاً للتدقيق والتكرار**، لا فريقاً ولا نشراً سحابياً. الأساس جاهز:
 
 | الركن | الحالة | الدليل |
 |---|---|---|
 | هوية وإصدار | ✅ | `package.json` → `genesis-omega@1.0.0`, author `Bashar` |
-| مستودع وتاريخ | ✅ | 114 التزاماً حتى `31aa91d` (تدقيق ما بعد الدمج)، يليه التزام تحصين قراءة POSIX والتوثيق (2026-12-18) |
-| بوابات جودة | ✅ | `npm run check` → `critical 9/9`, `npm test` → 298 حالة (294 ناجح + 4 POSIX متخطّاة على Windows)، E2E 16/16 |
+| مستودع وتاريخ | ✅ | 115 التزاماً حتى `346cf00` (تحصين قراءة POSIX وميزانية خرائط ملفات v6) |
+| بوابات جودة | ✅ | `npm run check` → `critical 9/9`, `npm test` → 386 حالة (382 ناجح + 4 POSIX متخطّاة على Windows)، E2E 18/18، و`npm run pre-delivery` → `PRE_DELIVERY_READY` |
+| طبقات الأعمال الأربع | ✅ | استقبال وتسعير (`intake`)، حزمة تسليم واعتماد بشري (`release`)، فوترة وطلبات تغيير وملكية (`billing`)، ودعم SLA وإغلاق CI وما قبل التسليم (`support`) — مع سطح تشغيل HTTP `/api/agency/*` في `src/lib/agency_routes.ts`، وحفظ دائم في `data/agency-*.json` عبر `src/lib/agency_store.ts`، ولوحة تشغيل ثنائية اللغة `src/components/AgencyView.tsx` — `docs/business-operations-layers.md` |
 | أمان حدودي | ✅ | `INSECURE_BINDING`, rate limit, check-secrets، Job Object (Windows) و`bwrap`/Seatbelt (POSIX) مع قصر القراءة على المسارات المنسّقة وworkspace و`network: 'isolated'` افتراضياً |
 | نسخ واستعادة | ✅ | `RECOVERY.md` → `last successful restore: 2026-11-22` |
-| توثيق | ✅ | 15 ملفاً (منها `INVENTORY.md` — جرد بالأوامر) |
-| CI | ✅ | `ci.yml`: lint + test + `doctor --ci` + build |
+| توثيق | ✅ | 15 ملفاً في الجذر + 3 في `docs/` (منها `INVENTORY.md` — جرد بالأوامر، و`docs/business-operations-layers.md` — مرجع الطبقات الأربع) |
+| CI | ✅ | `ci.yml`: lint + test + `doctor --ci` + build؛ و`npm run ci:closure` يقيّم أخضر `verify-macos-sandbox` على `346cf00` مع توثيق فجوة القراءة |
 | إثبات تسليم خارجي | ⬜ | `PROOF.md` — لا مستلم بعد |
 
 ### الخطوات التالية بترتيب صارم (واحدة في كل جلسة)
@@ -256,7 +257,7 @@ npm run lint && npm test
 | 5 — الحوار الصوتي | ✅ | `VoiceHud` + `voice_dialogue` + STT محلي + Piper ثنائي اللغة |
 | 4د — لغة إنجليزية | ✅ | `i18n.ts` + زر تبديل + اختبار E2E |
 
-### 14.2 خريطة الملفات (158 ملف متتبع)
+### 14.2 خريطة الملفات (158 ملف متتبع — لقطة إغلاق v5.0؛ الجرد الحالي في `INVENTORY.md`)
 
 | المسار | Count | الوظيفة |
 |---|---|---|
@@ -323,6 +324,9 @@ npm run restore -- <dir> --yes → RESTORE_OK
 | v6 — شفاء مغلق محدود عند فشل التحقق الحقيقي | ✅ منجزة | `v6_pipeline.ts`: جولتان كحد أقصى، 6 مرشحات/جولة، ≤8 ملفات و500KB، ≤6 مراحل إعادة تحقق، تغييرات ضمن أهداف التذكرة فقط، إعادة تحقق إلزامية، وتدقيق `v6.healing`؛ + 5 اختبارات في `v6_pipeline.test.ts` (المجموع 17، منها اختبارا ميزانية خريطة الملفات ورفض الشفاء) |
 | تحصين قراءة POSIX وميزانية خريطة ملفات v6 | ✅ منجزة | `os_sandbox.ts`: جذر tmpfs فارغ بلا `--ro-bind / /`، `--ro-bind-try` لمسارات نظام/سلسلة أدوات منسّقة ومدخلات `/etc` محددة، قاعدة `file-read*` واحدة محصورة على macOS بلا `/System/Volumes/Data` أو `/Users`، `readOnlyPaths` مع رفض الجذر وتقليم التكرارات، وجذور مشتقة من الملف التنفيذي/`node_modules`؛ `readWorkspaceFileMap` بحدود 512KiB/ملف و1MiB سياق و2GiB RSS؛ +3 اختبارات (المجموع 298 حالة)، تحقق Linux محلي عبر WSL (10/0/5 و1/1)، وتحقق CI macOS ينتظر الدفع |
 | تحقق ما بعد الدمج والتحصين | ✅ منجز | 2026-12-18: `lint` بلا أخطاء، 298 حالة (294 ناجح + 4 POSIX متخطّاة على Windows)، E2E 16/16، `build` ناجح، `SECRETS_OK findings=0 scanned=192`، doctor 9/9، `doctor --ci` 4/4 + 5 متخطّاة، `omega_run.ps1 -Mode test` 72/72، و`src/lib/ai_pipeline.ts` غير ملموس |
+| **طبقات الأعمال الأربع (v2.1): استقبال، حزمة تسليم واعتماد، فوترة وملكية، دعم وإغلاق CI** | ✅ منجزة | `intake/intake_engine.ts` · `release/release_packager.ts` · `billing/ledger_store.ts` + `billing_ledger.ts` · `support/support_desk.ts` + `ci_closure.ts` + `pre_delivery.ts` · `scripts/pre_delivery_check.ts` + `scripts/ci_closure_report.ts` · `docs/business-operations-layers.md` و`OPS.md` + 61 اختباراً في المجلدات الأربعة + `agency_store.test.ts` (7) + `agency_flow.test.ts` التكاملي |
+| **سطح تشغيل الطبقات عبر HTTP + الحفظ الدائم + لوحة التشغيل** | ✅ منجز | `src/lib/agency_routes.ts` يُستدعى من `server.ts` قبل مُعالج 404 الخاص بـ `/api` وينشر ~20 مساراً تحت `/api/agency/*` (استقبال، حزمة واعتماد، دفتر الفوترة وتصديره، فحص الملكية، تذاكر دعم، إغلاق CI) بفشل مغلق 400/404/409/422/500 وسجل تدقيق لكل تعديل، مع قراءة السجلات المحفوظة؛ `src/lib/agency_store.ts` مخزن مجموعة عام يكتب ذرّياً (`.tmp` ثم `rename`) في `data/agency-{intake,release,support}.json` ويعيد تحقق كل سجل عند القراءة والكتابة؛ `src/components/AgencyView.tsx` لوحة بأربعة تبويبات تقرأ `GET /api/agency/*`؛ `agency_routes.test.ts` (13 اختباراً على HTTP حقيقي بما فيها إعادة قراءة بعد إعادة التشغيل) + اختبار Playwright في `e2e/studio.spec.ts` ينشئ سجلاً في كل طبقة ثم ينظّفه من `data/` |
+| تحقق الطبقات الأربع | ✅ منجز | 2026-12-19: `lint` بلا أخطاء، `npm test` 360 حالة (356 ناجح + 4 POSIX متخطّاة + 0 فاشل)، E2E 17/17، `npm run build`، `SECRETS_OK findings=0 scanned=192`، `npm run pre-delivery` → `PRE_DELIVERY_READY` (check + build + e2e + secrets)، `npm run ci:closure` يقرأ `git rev-list` (115 التزاماً حتى `346cf00`) و`docs/sandbox-threat-model.md`، و`git diff --name-only -- src/lib/ai_pipeline.ts` فارغ |
 
 **ما أُنجز فعلياً في المرحلة 1:**
 - 4 ملفات عقول (`architect`, `coder`, `healer`, `auditor`) ببارامترات حتمية (temperature 0.05–0.25، num_ctx 4096–8192) وعقود نظام، مع اختيار نموذج Ollama مثبّت فقط — لا معرّف سحابي واحد.

@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {
   LOCAL_CODING_MODELS,
   findLocalModel,
+  hasInstalledTag,
   isLocalModelId,
+  normalizeOllamaTag,
   recommendLocalRouting,
   toModelOption,
 } from './local_models';
@@ -23,9 +25,25 @@ test('local catalog is unique, bounded and internally consistent', () => {
     assert.ok(m.recommendedRoles.length > 0);
   }
   assert.equal(isLocalModelId('qwen2.5-coder:3b'), true);
+  assert.equal(isLocalModelId('omega-coder'), true);
+  assert.equal(isLocalModelId('omega-coder:latest'), true);
   assert.equal(isLocalModelId('gemini-4-hydrogen'), false);
   assert.equal(isLocalModelId('x; rm -rf /'), false);
   assert.equal(findLocalModel('qwen2.5-coder:3b')?.tier, 'fast');
+});
+
+test('Ollama tag normalization treats bare and :latest tags as equivalent', () => {
+  assert.equal(normalizeOllamaTag('omega-coder'), 'omega-coder:latest');
+  assert.equal(normalizeOllamaTag('qwen2.5-coder:3b'), 'qwen2.5-coder:3b');
+  assert.equal(normalizeOllamaTag('  '), '');
+  assert.equal(hasInstalledTag(new Set(['omega-coder:latest']), 'omega-coder'), true);
+  assert.equal(hasInstalledTag(new Set(['omega-coder']), 'omega-coder:latest'), true);
+  assert.equal(hasInstalledTag(new Set(['qwen2.5-coder:3b']), 'omega-coder'), false);
+  const routing = recommendLocalRouting(
+    { profile: 'performance', availableRamGb: 16 },
+    new Set(['qwen2.5-coder:7b']),
+  );
+  assert.equal(routing.builder_alpha, 'qwen2.5-coder:7b');
 });
 
 test('available models expose every local tag and keep Gemini indices stable', () => {

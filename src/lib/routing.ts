@@ -52,7 +52,13 @@ export const AVAILABLE_MODELS: ModelOption[] = [
   ...LOCAL_CODING_MODELS.map((m) => toModelOption(m)),
 ];
 
-export { isLocalModelId, findLocalModel, LOCAL_CODING_MODELS } from './local_models';
+export {
+  isLocalModelId,
+  findLocalModel,
+  hasInstalledTag,
+  normalizeOllamaTag,
+  LOCAL_CODING_MODELS,
+} from './local_models';
 
 export const DEFAULT_ROLE_MODELS: ModelRoutingConfig = {
   architect: geminiModel('flash'),

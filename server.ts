@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import express, { type Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import {
   buildSessionCookie,
   createLoginThrottle,
@@ -48,6 +48,7 @@ import { PiperNeuralVoiceEngine, resolveVoiceCacheFile, toVoiceAudioUrl } from '
 import {
   AVAILABLE_MODELS,
   findLocalModel,
+  hasInstalledTag,
   isLocalModelId,
   LOCAL_CODING_MODELS,
   resolveAsymmetricRouting,
@@ -117,6 +118,14 @@ import {
 import { processVoiceDialogue, type VoiceDialogueDeps } from './src/lib/voice/voice_dialogue';
 import { resolveOfflineStt, transcribeOfflineAudio } from './src/lib/voice/offline_stt';
 import {
+  inspectDeclaredZipSizes,
+  inspectUpload,
+  MAX_PROJECT_FILE_BYTES,
+  MAX_UPLOAD_FILES,
+  MAX_ZIP_BYTES,
+  type UploadViolation,
+} from './src/lib/upload_guard';
+import {
   computeUnifiedDiffs,
   evaluateWithAtomicRollback,
   generateCycloneDxSbom,
@@ -131,6 +140,7 @@ import {
   type AuditEntry,
   type AuditLedgerStore,
 } from './src/lib/security/audit_ledger';
+import { registerAgencyRoutes } from './src/lib/agency_routes';
 import {
   CommercialSecurityError as BlueprintSecurityError,
   defaultCommercialWorkspaceRoots,
@@ -339,6 +349,26 @@ function escapeHtml(text: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+/** TTS and spoken-dialogue requests above this length are rejected early. */
+const MAX_VOICE_TEXT_CHARS = 4000;
+
+const UPLOAD_VIOLATION_MESSAGES: Record<UploadViolation['code'], string> = {
+  UPLOAD_TOO_MANY_FILES: 'عدد الملفات يتجاوز الحد الآمن (200 ملف).',
+  UPLOAD_FILE_TOO_LARGE: 'أحد الملفات يتجاوز الحد الأقصى المسموح (4 ميجابايت).',
+  UPLOAD_TOTAL_TOO_LARGE: 'الحجم الإجمالي للملفات يتجاوز 12 ميجابايت.',
+  UPLOAD_SIZE_UNKNOWN: 'تعذر التحقق من الحجم المفكوك لأحد ملفات الأرشيف؛ تم الرفض احترازياً.',
+};
+
+/** Uniform JSON rejection for raw/ZIP upload limit violations. */
+function rejectUpload(res: Response, violations: UploadViolation[]): void {
+  const first = violations[0];
+  res.status(400).json({
+    code: first.code,
+    error: UPLOAD_VIOLATION_MESSAGES[first.code],
+    violations: violations.slice(0, 10),
+  });
 }
 
 function buildAuditMarkdown(params: {
@@ -1050,7 +1080,6 @@ function saveStore(data: StoreData): void {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '30mb' }));
 
   // v4: remove only old, clearly-owned temporary workspaces at startup.
   const sweep = sweepStaleWorkspaces(defaultSweepRoots(DATA_DIR));
@@ -1066,7 +1095,10 @@ async function startServer() {
   let sessionToken = newSessionToken();
   const loginThrottle = createLoginThrottle();
   const authRequired = () => Boolean((process.env.OMEGA_API_KEY || '').trim());
-  const publicAuthPaths = new Set(['/api/auth/status', '/api/auth/login', '/api/auth/logout']);
+  // Logout is intentionally not public: rotating the shared session token
+  // requires a valid authenticated cookie, otherwise anyone could invalidate
+  // the owner's session.
+  const publicAuthPaths = new Set(['/api/auth/status', '/api/auth/login']);
 
   app.use((req, res, next) => {
     if (!authRequired() || publicAuthPaths.has(req.path)) {
@@ -1095,7 +1127,8 @@ async function startServer() {
     p.startsWith('/api/voice/') ||
     p.startsWith('/api/solutions/generate') ||
     p.startsWith('/api/fleet/dispatch') ||
-    p.startsWith('/api/v6/');
+    p.startsWith('/api/v6/') ||
+    p.startsWith('/api/agency/');
 
   app.use((req, res, next) => {
     if (!limitedPath(req.path)) {
@@ -1110,6 +1143,30 @@ async function startServer() {
       return;
     }
     next();
+  });
+
+  // Parse JSON only after authentication and throttling, so unauthenticated
+  // callers cannot force large-body decoding. The default 512 KiB limit
+  // matches the documented payload ceiling; only routes with a justified
+  // larger contract opt in explicitly.
+  const defaultJson = express.json({ limit: '512kb' });
+  const uploadJson = express.json({ limit: '30mb' });
+  const transcribeJson = express.json({ limit: '12mb' });
+  const projectFileJson = express.json({ limit: '2mb' });
+  app.use((req, res, next) => {
+    if (req.path === '/api/projects/upload') {
+      uploadJson(req, res, next);
+      return;
+    }
+    if (req.path === '/api/voice/transcribe') {
+      transcribeJson(req, res, next);
+      return;
+    }
+    if (/^\/api\/projects\/\d+\/files$/.test(req.path)) {
+      projectFileJson(req, res, next);
+      return;
+    }
+    defaultJson(req, res, next);
   });
 
   app.get('/api/auth/status', (_req, res) => {
@@ -2035,7 +2092,9 @@ code{background:#020617;padding:2px 6px;border-radius:4px;color:#38bdf8}</style>
     const dedicated: Record<string, boolean> = {};
     const resolved: Record<string, string> = {};
     for (const role of Object.keys(DEDICATED_BRAIN_TAGS) as Array<keyof typeof DEDICATED_BRAIN_TAGS>) {
-      dedicated[role] = installedBrains.has(DEDICATED_BRAIN_TAGS[role]);
+      // Ollama reports custom tags as `omega-*:latest`; compare normalized tags
+      // so the dedicated brain is actually selected instead of a generic model.
+      dedicated[role] = hasInstalledTag(installedBrains, DEDICATED_BRAIN_TAGS[role]);
       resolved[role] = resolveBrainModel(role, installedBrains);
     }
     res.json({
@@ -2439,7 +2498,7 @@ code{background:#020617;padding:2px 6px;border-radius:4px;color:#38bdf8}</style>
       if (zipBase64) {
         const cleanB64 = zipBase64.includes(',') ? zipBase64.split(',').pop() || '' : zipBase64;
         const buffer = Buffer.from(cleanB64, 'base64');
-        if (buffer.byteLength > 20 * 1024 * 1024) {
+        if (buffer.byteLength > MAX_ZIP_BYTES) {
           res.status(400).json({ error: 'حجم الأرشيف يتجاوز الحد المسموح (20 ميجابايت).' });
           return;
         }
@@ -2449,21 +2508,22 @@ code{background:#020617;padding:2px 6px;border-radius:4px;color:#38bdf8}</style>
           res.status(400).json({ error: 'ملف ZIP فارغ ولا يحتوي على ملفات نصية صالحة.' });
           return;
         }
-        if (entries.length > 200) {
-          res.status(400).json({ error: 'عدد الملفات داخل الأرشيف يتجاوز الحد الآمن (200 ملف).' });
+        // Check central-directory sizes before decompression so a zip bomb
+        // cannot allocate unbounded memory. Missing sizes fail closed.
+        const declared = inspectDeclaredZipSizes(entries);
+        if (!declared.ok) {
+          rejectUpload(res, declared.violations);
           return;
         }
-        let totalDecoded = 0;
         for (const entry of entries) {
           const safePath = isSafeRelativePath(entry.name);
           if (!safePath) continue;
-          const content = await entry.async('string');
-          totalDecoded += Buffer.byteLength(content, 'utf-8');
-          if (totalDecoded > 12 * 1024 * 1024) {
-            res.status(400).json({ error: 'الحجم الإجمالي للملفات المفكوكة يتجاوز 12 ميجابايت.' });
-            return;
-          }
-          uploadedFiles[safePath] = content;
+          uploadedFiles[safePath] = await entry.async('string');
+        }
+        const decoded = inspectUpload(uploadedFiles);
+        if (!decoded.ok) {
+          rejectUpload(res, decoded.violations);
+          return;
         }
       } else if (rawFiles && typeof rawFiles === 'object') {
         for (const [rawKey, val] of Object.entries(rawFiles)) {
@@ -2471,6 +2531,12 @@ code{background:#020617;padding:2px 6px;border-radius:4px;color:#38bdf8}</style>
           if (safePath && typeof val === 'string') {
             uploadedFiles[safePath] = val;
           }
+        }
+        // The raw JSON path previously had no size ceiling at all.
+        const rawInspection = inspectUpload(uploadedFiles);
+        if (!rawInspection.ok) {
+          rejectUpload(res, rawInspection.violations);
+          return;
         }
       }
 
@@ -2513,6 +2579,24 @@ code{background:#020617;padding:2px 6px;border-radius:4px;color:#38bdf8}</style>
 
     if (!safePath || content === null) {
       res.status(400).json({ error: 'مسار الملف أو المحتوى غير صالح.' });
+      return;
+    }
+
+    const contentBytes = Buffer.byteLength(content, 'utf8');
+    if (contentBytes > MAX_PROJECT_FILE_BYTES) {
+      res.status(413).json({
+        code: 'PROJECT_FILE_TOO_LARGE',
+        error: `حجم الملف يتجاوز الحد الأقصى (${Math.round(MAX_PROJECT_FILE_BYTES / 1024)} كيلوبايت).`,
+        maxBytes: MAX_PROJECT_FILE_BYTES,
+      });
+      return;
+    }
+    const isNewFile = !Object.prototype.hasOwnProperty.call(project.files, safePath);
+    if (isNewFile && Object.keys(project.files).length >= MAX_UPLOAD_FILES) {
+      res.status(400).json({
+        code: 'TOO_MANY_PROJECT_FILES',
+        error: `عدد ملفات المشروع يتجاوز الحد الآمن (${MAX_UPLOAD_FILES} ملف).`,
+      });
       return;
     }
 
@@ -3088,6 +3172,13 @@ code{background:#020617;padding:2px 6px;border-radius:4px;color:#38bdf8}</style>
       res.status(400).json({ error: 'النص الصوتي فارغ.' });
       return;
     }
+    if (transcript.length > MAX_VOICE_TEXT_CHARS) {
+      res.status(413).json({
+        code: 'VOICE_TEXT_TOO_LONG',
+        error: `النص الصوتي يتجاوز الحد الأقصى (${MAX_VOICE_TEXT_CHARS} حرف).`,
+      });
+      return;
+    }
 
     const governor = getGovernorStats();
     const { mindset, discoveredTraits } = analyzeMindsetAndEmotion(transcript);
@@ -3321,6 +3412,13 @@ code{background:#020617;padding:2px 6px;border-radius:4px;color:#38bdf8}</style>
       res.status(400).json({ error: 'النص المطلوب نطقه فارغ.' });
       return;
     }
+    if (text.length > MAX_VOICE_TEXT_CHARS) {
+      res.status(413).json({
+        code: 'VOICE_TEXT_TOO_LONG',
+        error: `النص المطلوب نطقه يتجاوز الحد الأقصى (${MAX_VOICE_TEXT_CHARS} حرف).`,
+      });
+      return;
+    }
     const prosody = {
       rate: Number(req.body?.prosody?.rate ?? 1.02),
       pitch: Number(req.body?.prosody?.pitch ?? 1.0),
@@ -3431,6 +3529,13 @@ code{background:#020617;padding:2px 6px;border-radius:4px;color:#38bdf8}</style>
     const transcript = String(req.body?.transcript || '').trim();
     if (!transcript) {
       res.status(400).json({ code: 'EMPTY_TRANSCRIPT', error: 'النص الصوتي فارغ.' });
+      return;
+    }
+    if (transcript.length > MAX_VOICE_TEXT_CHARS) {
+      res.status(413).json({
+        code: 'VOICE_TEXT_TOO_LONG',
+        error: `النص الصوتي يتجاوز الحد الأقصى (${MAX_VOICE_TEXT_CHARS} حرف).`,
+      });
       return;
     }
     const preferredLang =
@@ -3668,6 +3773,43 @@ code{background:#020617;padding:2px 6px;border-radius:4px;color:#38bdf8}</style>
     saveStore(store);
     scheduleWatchScans();
     res.json({ deletedId: id });
+  });
+
+  // Business layers 1–4 over HTTP: intake/scoping, release pack + sign-off,
+  // billing ledger, support tickets and the CI closure checklist.
+  registerAgencyRoutes(app, {
+    ledgerPath: path.join(DATA_DIR, 'agency-ledger.json'),
+    audit: recordAudit,
+  });
+
+  // Unknown API/sandbox routes must fail as JSON before the SPA fallback;
+  // otherwise typos and unsupported methods receive 200 text/html.
+  app.use(['/api', '/sandbox'], (_req, res) => {
+    res.status(404).json({ code: 'API_NOT_FOUND', error: 'المسار المطلوب غير موجود.' });
+  });
+
+  // Uniform JSON envelope for malformed/oversized JSON bodies and unexpected
+  // handler failures. Express recognizes four-argument middleware as errors.
+  app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    const typed = err as { type?: string; status?: number; limit?: number };
+    if (typed?.type === 'entity.too.large') {
+      res.status(413).json({
+        code: 'PAYLOAD_TOO_LARGE',
+        error: 'حجم الطلب يتجاوز الحد المسموح بهذا المسار.',
+        limitBytes: typeof typed.limit === 'number' ? typed.limit : undefined,
+      });
+      return;
+    }
+    if (typed?.type === 'entity.parse.failed' || err instanceof SyntaxError) {
+      res.status(400).json({ code: 'INVALID_JSON', error: 'محتوى JSON غير صالح.' });
+      return;
+    }
+    console.error('Unhandled request error:', err);
+    res.status(500).json({ code: 'INTERNAL_ERROR', error: 'خطأ داخلي غير متوقع.' });
   });
 
   // Vite Middleware in development, static dist in production

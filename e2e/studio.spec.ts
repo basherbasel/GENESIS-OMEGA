@@ -520,3 +520,191 @@ test('خط أنابيب v6: ربط المصنع التجاري بالفرقة، 
     fs.rmSync(tempRoot, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }
 });
+
+test('مسارات API غير المعروفة وأخطاء JSON وحدود الحمولة ترجع أخطاء JSON واضحة', async ({ request }) => {
+  const unknown = await request.get('/api/does-not-exist');
+  expect(unknown.status()).toBe(404);
+  expect(unknown.headers()['content-type']).toContain('application/json');
+  expect((await unknown.json()).code).toBe('API_NOT_FOUND');
+
+  const sandboxUnknown = await request.get('/sandbox/1/does-not-exist');
+  expect(sandboxUnknown.status()).toBe(404);
+  expect((await sandboxUnknown.json()).code).toBe('API_NOT_FOUND');
+
+  const malformed = await request.post('/api/fleet/route', {
+    headers: { 'content-type': 'application/json' },
+    data: '{"mission": ',
+  });
+  expect(malformed.status()).toBe(400);
+  expect((await malformed.json()).code).toBe('INVALID_JSON');
+
+  const tooLarge = await request.post('/api/fleet/route', {
+    headers: { 'content-type': 'application/json' },
+    data: JSON.stringify({ mission: 'x'.repeat(600 * 1024) }),
+  });
+  expect(tooLarge.status()).toBe(413);
+  expect((await tooLarge.json()).code).toBe('PAYLOAD_TOO_LARGE');
+
+  // Raw upload map is checked before any project synthesis or store write.
+  const oversizedUpload = await request.post('/api/projects/upload', {
+    data: { files: { 'huge.txt': 'x'.repeat(4 * 1024 * 1024 + 1) } },
+  });
+  expect(oversizedUpload.status()).toBe(400);
+  expect((await oversizedUpload.json()).code).toBe('UPLOAD_FILE_TOO_LARGE');
+});
+
+test('لوحة العمليات التجارية تعرض السجلات الحقيقية ثم تُنظّف ما تنشئه', async ({ page, request }) => {
+  // علامة فريدة: كل سجل تنشئه الاختبارات تحملها، فتُمسح بعدها من data/.
+  const marker = `E2E-AGENCY-${Date.now()}`;
+  const markerPattern = /E2E-AGENCY-\d+/;
+  const dataDir = path.resolve(process.cwd(), 'data');
+  const existedBefore = new Set(
+    fs.existsSync(dataDir) ? fs.readdirSync(dataDir).filter((name) => name.startsWith('agency-')) : [],
+  );
+
+  /** Removes every record this run created (and any leftover from a crashed run). */
+  const purgeAgencyStores = (): void => {
+    if (!fs.existsSync(dataDir)) return;
+    for (const name of fs.readdirSync(dataDir).filter((file) => file.startsWith('agency-'))) {
+      const full = path.join(dataDir, name);
+      let doc: { records?: unknown[] };
+      try {
+        doc = JSON.parse(fs.readFileSync(full, 'utf8')) as { records?: unknown[] };
+      } catch {
+        if (!existedBefore.has(name)) fs.rmSync(full, { force: true });
+        continue;
+      }
+      if (!Array.isArray(doc.records)) {
+        // The billing ledger is not a record collection and this test writes
+        // nothing into it; only remove it when this run created it empty.
+        if (!existedBefore.has(name)) fs.rmSync(full, { force: true });
+        continue;
+      }
+      const kept = doc.records.filter((record) => !markerPattern.test(JSON.stringify(record)));
+      if (kept.length === doc.records.length) continue;
+      if (kept.length > 0) {
+        fs.writeFileSync(full, `${JSON.stringify({ ...doc, records: kept }, null, 2)}\n`, 'utf8');
+      } else {
+        fs.rmSync(full, { force: true });
+      }
+    }
+  };
+
+  try {
+    // 1) العربية هي الافتراض: لوحة الوكالة تُفتح من التنقل وتنزل على تبويب الاستقبال.
+    await page.goto('/');
+    await page.getByRole('button', { name: 'الوكالة' }).click();
+    await expect(page.getByRole('heading', { name: 'لوحة العمليات التجارية' })).toBeVisible();
+    await expect(page.getByTestId('agency-panel')).toBeVisible();
+    await expect(page.getByTestId('agency-intake-submit')).toBeVisible();
+
+    // 2) الاستقبال: مستند نطاق حقيقي مشتق من ملخص فريد.
+    await page.getByTestId('agency-intake-client').fill('E2E Client Co');
+    await page.getByTestId('agency-intake-title').fill(`${marker} warehouse portal`);
+    await page.getByTestId('agency-intake-brief').fill(
+      'We need a warehouse portal where field staff count stock while offline and later sync the ' +
+        'counts. Managers need RBAC logins, an audit trail of every stock adjustment, a responsive ' +
+        'dashboard and an exportable report. Data lives in SQLite with parameterized queries.',
+    );
+    await page.getByTestId('agency-intake-submit').click();
+    await expect(page.getByTestId('agency-notice')).toContainText('intake-');
+    await expect(page.getByTestId('agency-intake-list')).toContainText(marker);
+
+    // 3) الإصدار: حزمة خضراء تُحفظ عبر API ثم يعتمدها المشغل من اللوحة.
+    const gate = (id: string) => ({
+      id,
+      labelAr: `فحص ${id}`,
+      labelEn: `Check ${id}`,
+      status: 'passed',
+      required: true,
+      detail: `${id} green on this host`,
+      at: new Date().toISOString(),
+    });
+    const packRes = await request.post('/api/agency/release/pack', {
+      data: {
+        projectTitle: `${marker} warehouse portal`,
+        clientName: 'E2E Client Co',
+        version: '1.0.0',
+        commit: '346cf00',
+        gates: ['unit_tests', 'build', 'secret_scan', 'sandbox_isolation'].map(gate),
+        testReport: {
+          total: 4,
+          passed: 4,
+          failed: 0,
+          skipped: 0,
+          source: 'e2e fixture (purged after the run)',
+        },
+        changelog: [`E2E fixture delivery of ${marker}`],
+        runSteps: { ar: ['ثبّت الاعتماديات'], en: ['Install dependencies'] },
+        rollback: {
+          strategyAr: 'العودة إلى الالتزام السابق عبر نسخة احتياطية',
+          strategyEn: 'Restore the previous commit from the backup snapshot',
+          stepsAr: ['أوقف الخادم'],
+          stepsEn: ['Stop the server'],
+          snapshotRef: 'backup-e2e',
+          verified: true,
+        },
+        risks: [],
+        limitations: [],
+      },
+    });
+    expect(packRes.status()).toBe(201);
+
+    // The panel only reloads on its own mutations, so re-read the store after
+    // the external POST before looking for the pack.
+    await page.getByTestId('agency-panel').getByRole('button', { name: 'تحديث' }).click();
+    await page.getByTestId('agency-tab-release').click();
+    const packCard = page.locator('[data-testid="agency-pack-card"]', { hasText: marker });
+    await expect(packCard).toBeVisible();
+    await expect(packCard).toContainText('جاهز للتسليم');
+    await packCard.getByTestId('agency-signoff-name').fill('E2E QA');
+    await packCard.getByTestId('agency-sign-approve').click();
+    await expect(packCard.getByTestId('agency-pack-signed')).toContainText('E2E QA');
+
+    // 4) الدعم: تذكرة مرتبطة بالالتزام المُسلَّم ثم انتقال بحالة موثّقة.
+    await page.getByTestId('agency-tab-support').click();
+    await page.getByTestId('agency-ticket-project').fill('prj-e2e');
+    await page.getByTestId('agency-ticket-version').fill('1.0.0');
+    await page.getByTestId('agency-ticket-commit').fill('346cf00');
+    await page.getByTestId('agency-ticket-description').fill(
+      `${marker} offline sync drops counts when the device wakes from sleep.`,
+    );
+    await page.getByTestId('agency-ticket-submit').click();
+    const ticketCard = page.locator('[data-testid="agency-ticket-card"]', { hasText: marker });
+    await expect(ticketCard).toBeVisible();
+    await expect(ticketCard).toContainText('sup-');
+    await expect(ticketCard).toContainText('مفتوحة');
+
+    await ticketCard.getByTestId('agency-ticket-note').fill('E2E: reproduced against the delivered build');
+    await ticketCard.getByTestId('agency-transition-investigating').click();
+    await expect(ticketCard).toContainText('قيد التحقيق');
+
+    // 5) الفواتير: أرقام حقيقية من السجل على القرص، وتصدير ماركداون يعمل.
+    await page.getByTestId('agency-tab-billing').click();
+    const billing = page.locator('section[aria-label="الفواتير"]');
+    await expect(billing).toBeVisible();
+    await expect(billing).toContainText(/\d/);
+    await expect(billing.getByRole('link', { name: 'فتح سجل الفواتير (ماركداون)' })).toBeVisible();
+
+    const ledgerMd = await request.get('/api/agency/ledger.md');
+    expect(ledgerMd.ok()).toBeTruthy();
+    expect(ledgerMd.headers()['content-type']).toContain('text/markdown');
+
+    // الإنجليزية: اللوحة بلا أي نص عربي عالق.
+    await page.getByRole('button', { name: 'English' }).click();
+    await expect(page.getByRole('heading', { name: 'Business operations panel' })).toBeVisible();
+    await page.getByRole('button', { name: 'Release & sign-off' }).click();
+    await expect(page.locator('[data-testid="agency-pack-card"]', { hasText: marker })).toBeVisible();
+  } finally {
+    purgeAgencyStores();
+  }
+
+  // ما بعد التنظيف: لا يبقى أي سجل تحمله العلامة في data/.
+  const leftovers = fs.existsSync(dataDir)
+    ? fs
+        .readdirSync(dataDir)
+        .filter((name) => name.startsWith('agency-'))
+        .filter((name) => markerPattern.test(fs.readFileSync(path.join(dataDir, name), 'utf8')))
+    : [];
+  expect(leftovers).toEqual([]);
+});

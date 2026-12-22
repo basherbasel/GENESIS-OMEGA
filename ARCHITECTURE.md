@@ -25,15 +25,18 @@ genesis-omega/
 │   ├── bootstrap.ps1          تهيئة Windows: Node≥20، Ollama، npm install/doctor/check، سحب نماذج اختياري صريح.
 │   ├── bootstrap.sh           تهيئة POSIX: نفس البوابات بلا PATH changes ولا أسرار.
 │   ├── vosk_transcribe.mjs    مُكيّف Vosk اختياري (يُحمَّل فقط عند ضبط OMEGA_VOSK_MODEL).
-│   └── omega_run.ps1          تشغيل مختصر (Windows): فحص سلامة ai_pipeline + tsc + اختبارات الباني المستقل + الأنبوب الكامل.
+│   ├── omega_run.ps1          تشغيل مختصر (Windows): فحص سلامة ai_pipeline + tsc + اختبارات الباني المستقل + الأنبوب الكامل.
+│   ├── pre_delivery_check.ts  بوابة ما قبل التسليم: check + build + e2e + فحص الأسرار مع exit 0/1 وتصدير JSON/Markdown.
+│   └── ci_closure_report.ts   تقرير إغلاق CI: يقرأ `git rev-list` و`docs/sandbox-threat-model.md` ويقيم `verify-macos-sandbox` على `346cf00`.
 ├── docs/
-│   ├── sandbox-threat-model.md  نطاق عزل OS (Job Object/bwrap/Seatbelt) وقصر القراءة وسياسة الشبكة والقيود المتبقية.
-│   └── standalone-builder-ar.md أرشيف ملاحظات الباني المستقل offline.
+│   ├── sandbox-threat-model.md  نطاق عزل OS (Job Object/bwrap/Seatbelt) وقصر القراءة وسياسة الشبكة والقيود المتبقية، مع قسم فجوة القراءة الموثَّق بعلامة آلية لبوابة `ci_closure`.
+│   ├── standalone-builder-ar.md أرشيف ملاحظات الباني المستقل offline.
+│   └── business-operations-layers.md مرجع الطبقات الأربع: الاستقبال والتسعير، حزمة التسليم والاعتماد، الفوترة وطلبات التغيير، والدعم وإغلاق CI.
 ├── src/
 │   ├── App.tsx                حالة الواجهة العامة والتوجيه بين العروض الستة.
 │   ├── index.css              تنسيقات Tailwind والثيم الداكن.
 │   ├── main.tsx               تحميل React في جذر DOM.
-│   ├── components/            اثنا عشر مكوّن واجهة (انظر القائمة أدناه).
+│   ├── components/            ثلاثة عشر مكوّن واجهة (انظر القائمة أدناه).
 │   ├── lib/                   وحدات المنطق (انظر القائمة أدناه).
 │   ├── lib/brains/            عقول محلية، فهرس، رسم تبعيات، ومثبّت هلوسة صارم (v2–v4).
 │   ├── lib/enterprise/        الأقسام العشرة وآلة حالة أوامر العمل وصيانة المستودعات ومجلس المراجعة ومقياس الدقة (v2/v3).
@@ -43,15 +46,21 @@ genesis-omega/
 │   ├── lib/fleet/             مصفوفة قدرات برمجية، سجل 25 متخصصاً، موجّه ثنائي اللغة حتمي، وموزّع مُحكم (v6 الجزء 2).
 │   ├── lib/orchestrator/      منسّق v6 الكامل والمحقق الحتمي، القوانين الأساسية، محرك الشركة، الباني المستقل متعدد اللغات، وواجهات CLI (v6/v6.1).
 │   ├── lib/re_lab/            فاحص ثنائي/برمجي/بروتوكولي بمسارات حارسية وكاش محتوى (v5).
-│   └── lib/voice/             توجيه نوايا ثنائي اللغة، حوار محلي، STT محلي، تطهير بيئة العمليات.
-├── data/                      حالة التشغيل: omega_store.db (WAL) + مرآة omega_store.json + workspaces/exports/voice_cache.
+│   ├── lib/voice/             توجيه نوايا ثنائي اللغة، حوار محلي، STT محلي، تطهير بيئة العمليات.
+│   ├── lib/agency_routes.ts   سطح HTTP للطبقات الأربع: `/api/agency/*` (استقبال، حزمة واعتماد، دفتر الفوترة، دعم وإغلاق CI) بأكواد أخطاء مغلقة وسجل تدقيق لكل تعديل.
+│   ├── lib/agency_store.ts    مخزن مجموعة عام للسجلات: `{ contract, records }`، كتابة ذرّية `.tmp` ثم `rename`، إعادة تحقق كل سجل عند القراءة وعند الكتابة، وفشل مغلق `CORRUPT_STORE`/`DUPLICATE_ID`/`NOT_FOUND`.
+│   ├── lib/intake/            طبقة الأعمال 1: وصف عميل خام → وثيقة نطاق + تذاكر v6 محدودة بالحجم + عرض وجدول تسليم.
+│   ├── lib/release/           طبقة الأعمال 2: حزمة تسليم للعميل وبوابة اعتماد بشري تمنع «جاهز للتسليم» عند الفشل.
+│   ├── lib/billing/           طبقة الأعمال 3: سجل عملاء ومشاريع وطلبات تغيير وفواتير + فصل ملفات العميل عن قوالب النظام.
+│   └── lib/support/           طبقة الأعمال 4: تذاكر دعم بـ SLA، قواعد إغلاق CI، وبوابة ما قبل التسليم.
+├── data/                      حالة التشغيل: omega_store.db (WAL) + مرآة omega_store.json + سجلات الوكالة agency-{intake,release,support}.json ودفتر الفوترة agency-ledger.json (عند أول كتابة) + workspaces/exports/voice_cache.
 ├── backups/                   نسخ احتياطية موسومة بالطابع الزمني.
 ├── models.config.json         إعداد Ollama المحلي (النماذج والأدوار).
 ├── models/brains/Modelfile.*  أربعة قوالب Ollama للعقول omega-* (الأوزان *.gguf مستبعدة).
 ├── projects/industrial-digital-twin/  مشروع v5 ثلاثي الطبقات: C++17 core + Python bridge + HMI + OS tests.
 ├── public/assets/aistudio/    أصول واجهة المنصة الأصلية.
 ├── playwright.config.ts       إعداد Playwright: webServer + chromium + baseURL.
-├── e2e/studio.spec.ts         16 اختبار E2E حقيقية (تنقل/لغة/لوحة/نموذج/SSE/أقسام/أمر عمل/PDF/صيانة/تبديل/حوار/لوحات v3/قياسات v4/مختبر v5/فرقة المتخصصين v6/خط أنابيب v6).
+├── e2e/studio.spec.ts         18 اختبار E2E حقيقية (تنقل/لغة/لوحة/نموذج/SSE/أقسام/أمر عمل/PDF/صيانة/تبديل/حوار/لوحات v3/قياسات v4/مختبر v5/فرقة المتخصصين v6/خط أنابيب v6 الكامل/حدود API/لوحة العمليات التجارية).
 └── .github/workflows/ci.yml   verify (Ubuntu + bwrap: lint + test صارم + doctor --ci + build) وverify-macos-sandbox (macOS + Seatbelt: probe + اختبارات os_sandbox/omega صارمة).
 ```
 
@@ -92,6 +101,15 @@ genesis-omega/
 | commercial/blueprint_factory.ts | فهرس المخططات وتجسيدها إلى ملفات حقيقية + `manifest.json` بتجزئة SHA-256، مع حارس مسار مقيّد وتطهير بيئة العمليات وبوابة صياغة سريعة. |
 | commercial/decomposer.ts | تفكيك المهمة التجارية إلى شرائح مايكر عبر أربع مراحل حتمية وترتيب DAG، وتنفيذها بجارٍ مُحكم (تحقق رموز/استيراد + فشل مغلق عبر `local_synthesis`). |
 | commercial/proposal_engine.ts | محرك عروض الأسعار متعدد العملات (EGP/USD/SAR) بمعاملات استعجال/مخاطر ونسب مراحل، ومخرجات markdown ثنائية اللغة + JSON مُهيكل. |
+| agency_routes.ts | سطح تشغيل الطبقات الأربع عبر HTTP: `registerAgencyRoutes(app, deps)` تُستدعى من `server.ts` وتنشر مسارات `/api/agency/*` (استقبال، حزمة إصدار واعتماد، دفتر الفوترة، فحص حقوق الملكية، تذاكر دعم، إغلاق CI) مع قراءة السجلات المحفوظة؛ الأخطاء مُصنَّفة 400/404/409/422/500 بفشل مغلق دون تسريب داخلي، وكل تعديل يمر على سجل التدقيق. لا يستورد `ai_pipeline.ts`. |
+| agency_store.ts | مخزن مجموعة مشترك للطبقات: `createAgencyCollectionStore({ filePath, contract, parseRecord })` يعيد `{ contract, records }`، يقرأ بفشل مغلق (`CORRUPT_STORE`) عند JSON تالف أو عقد أجنبي أو سجل مكسور، يكتب ذرّياً عبر `.tmp` ثم `rename`، يعيد تحقق السجل عند الكتابة، ويرفض التكرار (`DUPLICATE_ID`) والمجهول (`NOT_FOUND`). |
+| intake/intake_engine.ts | طبقة الأعمال 1: يحوّل وصف العميل الخام إلى وثيقة نطاق (داخل/خارج النطاق) + خطة تذاكر v6 مُتحقَّق منها مقابل `V6_TICKET_BOUNDS` + عرض تجاري + جدول تسليم مرحلي، مع رفض `EMPTY_REQUEST`/`CONTRADICTORY_REQUEST` وتصدير JSON وMarkdown. |
+| release/release_packager.ts | طبقة الأعمال 2: يبني حزمة التسليم (ملخص تنفيذي غير تقني، تقرير فحوص، changelog، تشغيل، تراجع، مخاطر) ويقيّم بوابة `evaluateReleaseGate`؛ `recordSignOff` يرمي `SIGNOFF_BLOCKED` على حزمة حمراء ويقبل الاعتماد مرة واحدة فقط. |
+| billing/ledger_store.ts | طبقة الأعمال 3 (تخزين): سجل JSON محكوم بالتحقق (`parseLedgerState` يرفض المستندات التالفة) لعملاء ومشاريع وطلبات تغيير وفواتير، مع مخزن ذري الكتابة `.tmp`+rename ومخزن ذاكرة للاختبارات. |
+| billing/billing_ledger.ts | طبقة الأعمال 3 (عمليات): تسجيل عملاء ومشاريع بآلة حالة مقيّدة، طلبات تغيير تُربط بتذاكر العقد وإلا `OUT_OF_CONTRACT`، فواتير `draft/sent/paid/disputed` بلا تخطّي، تصدير CSV وMarkdown، وفصل ملفات العميل (`IP_VIOLATION`) مع بند ملكية. |
+| support/support_desk.ts | طبقة الأعمال 4 (دعم): تذاكر ما بعد التسليم مربوطة بالإصدار و`commit` المسلَّم فعلياً، SLA (sev1 4h … sev4 168h) محسوب من الطوابع الزمنية، دورة حياة `open→investigating→fixed→verified→closed` تطلب `resolution`. |
+| support/ci_closure.ts | طبقة الأعمال 4 (إغلاق CI): يقيّم أخضر `verify` و`verify-macos-sandbox` على `346cf00` أو بعده ويتحقق من علامة فجوة القراءة وذكر الأساس في `docs/sandbox-threat-model.md`، مع checklist تشغيلي. |
+| support/pre_delivery.ts | طبقة الأعمال 4 (بوابة التسليم): يجمع `check` + `build` + `e2e` + فحص الأسرار؛ الجاهزية تتطلب تشغيل كل مرحلة أساسية ونجاحها، وإلا `STAGE_NOT_RUN`/`STAGE_FAILED`. |
 | fleet/capability_matrix.ts | مصفوفة قدرات نقية: 40 لغة برمجة، 17 عائلة خوارزميات، 16 بنية بيانات، 15 مجال رياضيات بمعادلات، 8 صيغ بيانات، وخريطة 18 بيئة لغوية. |
 | fleet/agent_roster.ts | سجل 25 متخصصاً برمجياً ثنائي اللغة (24 منفّذ + مستشار معماري وحيد `canImplement:false`)، قواعد مانعة للهلوسة، برومبت محدود ≤2600 حرف، وتحقّق بنيوي وتغطية. |
 | fleet/router.ts | موجّه حتمي عربي/إنجليزي بتطبيع الحروف والتشكيل، كشف لغات من النص والامتدادات، تنقيط كلمات/لغات وترتيب حتمي، خطة بمعرّف SHA-256 وبناة برومبت محدودة 6000 حرف مع مخرجات JSON صارمة. |
@@ -120,7 +138,7 @@ genesis-omega/
 | store_schema.ts | مخطط Zod يمنع تحميل متجر تالف قبل استخدام حقوله. |
 | verifier.ts | يشغّل اختبارات نظام التشغيل الفعلية ويمنع أرقاماً مُختلقة. |
 | watcher.ts | يراقب المجلدات ويقارن SHA-256 ويُطلق تدقيقاً عند التغيير. |
-| `i18n.ts` | قاموس عربي/إنجليزي من 632 مفتاحاً يغطي كل شلّ الواجهة والحوار الصوتي ولوحات v3/v4/v5 وفرقة المتخصصين وخط أنابيب v6، مع حفظ اللغة محلياً. |
+| `i18n.ts` | قاموس عربي/إنجليزي من 715 مفتاحاً يغطي كل شلّ الواجهة والحوار الصوتي ولوحات v3/v4/v5 وفرقة المتخصصين وخط أنابيب v6 ولوحة العمليات التجارية، مع حفظ اللغة محلياً. |
 | brain_registry.ts | 4 ملفات عقول محلية ببارامترات حتمية وخريطة نماذج مثبّتة. |
 | repo_indexer.ts | فهرس رموز متعدد اللغات بلا تبعيات مع ميزانية رموز. |
 | surgical_patcher.ts | SEARCH/REPLACE آمن بفحص مسارات وتحقق وتراجع ذري. |
@@ -133,14 +151,14 @@ genesis-omega/
 | voice/voice_dialogue.ts | كشف لغة المتحدث، توجيه نوايا حتمي (أمر عمل/مستودع/إصلاح/لغة/دكتور/ملخص) وحوار محلي عبر `local_synthesis` بفشل مغلق. |
 | voice/offline_stt.ts | تفريغ صوتي محلي اختياري (Whisper/Vosk) بسقف بايتات وبيئة معقّمة و`STT_NOT_CONFIGURED`. |
 | voice/voice_process.ts | تطهير بيئة العمليات الفرعية وإدارة حمولة الصوت وامتداداته. |
-| `*.test.ts` | 43 ملف اختبار تغطي 298 حالة (آخر تشغيل على Windows: 294 ناجح، 4 متخطّاة POSIX، 0 فاشل). |
-| `playwright.config.ts` + `e2e/studio.spec.ts` | 16 اختبار متصفح E2E منفصلة عن `npm test`. |
+| `*.test.ts` | 56 ملف اختبار على القرص (43 منها متتبَّعة) تغطي 382 حالة من 386 (آخر تشغيل على Windows: 382 ناجح، 4 متخطّاة POSIX، 0 فاشل؛ الجدول الكامل في `INVENTORY.md`). |
+| `playwright.config.ts` + `e2e/studio.spec.ts` | 18 اختبار متصفح E2E منفصلة عن `npm test`، منها اختبار ينشئ سجلاً في كل طبقة ثم ينظّفه من `data/`. |
 
 ## مكوّنات الواجهة
 
 | المكوّن | الدور |
 |---|---|
-| TopNav.tsx | شريط التنقل بين ستة عروض وزر مشروع جديد. |
+| TopNav.tsx | شريط التنقل بين ثمانية عروض وزر مشروع جديد. |
 | LiveWaveformHud.tsx | موجات صوتية حية وشريك معرفي وأوامر صوتية. |
 | StudioView.tsx | خط الإنتاج وتفاصيل المشروع وتوزيع النماذج. |
 | SolutionCatalogView.tsx | كتالوج الـ24 نطاقاً ورفعها إلى خط الإنتاج. |
@@ -151,6 +169,7 @@ genesis-omega/
 | AuthGate.tsx | شاشة الدخول عندما يُضبط OMEGA_API_KEY. |
 | DashboardView.tsx | لوحة قياسات بـ CSS خالص من بيانات المتجر والمتحقق. |
 | EnterpriseView.tsx | تبويب أوامر الشركة: الأقسام العشرة، إنشاء/تشغيل أمر، مراقبة الانتقالات الحيّة، لوحات الصيانة/v3/v4/v5، لوحة فرقة المتخصصين v6 (عرض القدرات والـ25 متخصصاً، توجيه المهمة، وتقرير التوزيع المُحكم)، ولوحة خط أنابيب v6 (`enterprise-v6`) بمدخلات المخطط/مساحة العمل/التذكرة وأشرطة تقدم حية لكل تذكرة (توجيه → توليد محلي → بوابات أمان وصياغة → تحقق حتمي → اعتماد/تراجع) مع التقرير النهائي. |
+| AgencyView.tsx | لوحة العمليات التجارية بأربعة تبويبات (`intake`/`release`/`billing`/`support`) تقرأ كل شيء من `/api/agency/*`: نموذج استقبال يولّد وثيقة نطاق ويعرضها بجانب السجلات المحفوظة، بطاقات حزم إصدار بحالة البوابة والاعتماد وزر اعتماد/رفض، إحصاءات دفتر الفوترة وجدول الفواتير ورابط Markdown، نموذج تذاكر دعم بانتقالات دورة الحياة وملاحظة/حل إلزاميين، ولوحة تقييم إغلاق CI؛ كل رقم يأتي من القرص ولا يُشتق شيء في المتصفح. |
 | VoiceHud.tsx | حوار صوتي ثنائي اللغة: اختيار اللغة، Push-to-Talk، محادثة مستمرة، Barge-In، مؤشرات حالة، وسجل حوار. |
 
 كل مكوّنات الشلّ تستقبل `language` وتمرّر نصوصها الثابتة عبر `t(language, key)`؛ عناوين المشاريع ومخرجات المتحقق تبقى بيانات بلغتها الأصلية. سكربتات `bootstrap.ps1/.sh` لا تغيّر PATH ولا تسحب نماذج إلا بعلم صريح، و`CONTRIBUTING.md` يمنع تعديل `ai_pipeline.ts`.
@@ -176,3 +195,5 @@ genesis-omega/
 17. v6 الجزء 3: `POST /api/v6/execute-ticket` و`POST /api/v6/execute-batch` يتحققان أولاً من مساحة العمل الحقيقية داخل الجذور المسموحة ثم المخطط والخطة والتذكرة وملفات الهدف قبل أي استدعاء نموذج؛ ينفّذ `v6_pipeline` كل تذكرة في نسخة معزولة تحت `os.tmpdir()` عبر `dispatcher` (`local_synthesis` → `llama-bridge`، صفر سحابة)، ثم `verification` يشغّل فحص الصياغة والاختبارات فعلياً، وبعد النجاح فقط تُكتب الملفات ذرّياً وتُرفع `verificationRan: true`؛ أي فشل بوابة أو تحقق يستدعي تراجعاً ذرّياً كاملاً. عند فشل تحقق حقيقي (لا فشل بوابة أمان/صياغة) يحاول `healer` إصلاحاً حتمياً داخل مساحة مرشحة معزولة بحدود صارمة (جولتان، 6 مرشحات لكل جولة، 8 ملفات/500KB، 6 مراحل تحقق) مع قراءة خريطة ملفات مساحة العمل عبر `readWorkspaceFileMap` بحدود `MemoryBudgetGuard` (512KiB/ملف، 1MiB سياق تراكمي، 2GiB RSS)، ثم يعيد التحقق الإلزامي؛ يُقبل الإصلاح فقط إن بقي داخل أهداف التذكرة ونجح التحقق، ويُسجَّل `v6.healing` بدليل المحاولات، وإلا يبقى الخطأ الأصلي مع تراجع كامل. تُبثّ المراحل routing → local_generation → security_syntax_gates → deterministic_verification → accept/rollback على `work_order` وتُسجَّل في `audit_ledger` مع دليل خطوات التحقق، وتعرض `EnterpriseView` شريط تقدم حياً لكل تذكرة. يمرّر المساران إلغاء اتصال العميل (`res.close` إن لم ينتهِ الرد) كـ `AbortSignal` إلى خط الأنابيب فيتحول إلى `ABORTED` مع تراجع كامل، وتُحوَّل المهلة الكلية للتحقق داخلياً إلى `VERIFICATION_TIMEOUT` مع قتل شجرة العملية؛ استثناءات مراقبي SSE/التدقيق معزولة، والتنظيف عند الإقلاع يشمل `omega-v6-sandbox-*`.
 18. عزل OS: `sandbox_runner`/`spawnIsolated` يشغّلان العملية المولّدة عبر Job Object (Windows) أو `bwrap` (Linux) أو `sandbox-exec` (macOS) مع `network: 'isolated'` افتراضياً و`'host'` صراحةً للمعاينة الحية؛ على POSIX تُحصر القراءة في مسارات النظام/سلسلة الأدوات المنسّقة ومدخلات `/etc`/`/private/etc` المحددة وworkspace وجذور الملف التنفيذي و`readOnlyPaths` (لا جذر مضيف ولا منزل ولا `/etc/shadow` ولا `/System/Volumes/Data`)، وتُقيَّد الكتابة بworkspace (و`/dev/null` على macOS)؛ probe إقلاع فعلي يفشل بـ `SANDBOX_UNAVAILABLE` عند غياب الأداة أو فشلها، و`os_sandbox.test.ts` و`omega.test.ts` يشغّلان e2e حقيقياً في CI على Linux/macOS مع `OMEGA_REQUIRE_SANDBOX_E2E=1` (مع تحقق Linux محلي عبر WSL وانتظار تحقق macOS في CI).
 19. الباني المستقل offline (v6.1): `omega_studio_cli` / `omega_full_pipeline_cli` / `omega_company_cli` و`scripts/omega_run.ps1` تمر عبر `omega_project_blueprint` → `omega_standalone_builder` → `omega_workspace_verifier` مع `MemoryBudgetGuard` (2GiB/512KiB/1MiB) و`core_laws` (اكتمال المواصفة، محلي فقط، سياق محدود، صدق التنفيذ) وقوالب متعددة اللغات؛ الكتابة ذرّية (staging ثم rename) وأي انتهاك يعيد `FAIL_CLOSED` بلا كتابة.
+20. طبقات الأعمال الأربع عبر HTTP: `registerAgencyRoutes` (تُستدعى من `server.ts` قبل مُعالج 404 الخاص بـ `/api`) تنشر `/api/agency/*` — `POST /intake` يحوّل وصف العميل الخام إلى وثيقة نطاق وتذاكر v6 محدودة وعرض سعر (فشل مغلق `EMPTY_REQUEST` 400 و`CONTRADICTORY_REQUEST` 422)، `POST /release/pack` و`POST /release/signoff` يبنيان حزمة التسليم ويسجّلان اعتماداً بشرياً لا يمرّ فوق فشل بوابة (`SIGNOFF_BLOCKED`/`ALREADY_SIGNED`)، دفتر `/clients` و`/projects` و`/projects/:id/advance` و`/change-requests` و`/invoices` مع `GET /ledger` و`/ledger.md` و`/invoices/export.csv` وفصل ملفات العميل عن قوالب النظام (`OUT_OF_CONTRACT`/`INVALID_TRANSITION`/`IP_VIOLATION`، و404 لغير المعروف)، تذاكر `/support/tickets` مربوطة بالإصدار والالتزام المسلَّم وساعة SLA مع انتقالات موثّقة، و`/ci-closure` يقرأ سجل git و`docs/sandbox-threat-model.md` فعلياً للحكم على إغلاق `verify-macos-sandbox` بعد `346cf00`؛ الأخطاء تُصنَّف 400/404/409/422/500 برسائل عامة دون تسريب داخلي، وكل تعديل يمرّ على `recordAudit`.
+21. حفظ ولوحة تشغيل: كل استقبال وحزمة إصدار وتذكرة دعم تُكتب في `data/agency-{intake,release,support}.json` عبر `agency_store.ts` (ذرّي `.tmp` ثم `rename`، إعادة تحقق عند القراءة والكتابة)، فيصمد السجل عبر إعادة تشغيل الخادم؛ دفتر الفوترة في `data/agency-ledger.json`. تقرأ `AgencyView.tsx` (تبويب «الوكالة» في `TopNav`) نفس المسارات عبر `GET /api/agency/*` وتعرض الأرقام كما هي من القرص، ويغطيها اختبار Playwright واحد ينشئ نطاقاً وحزمة وتذكرة بعلامة فريدة ثم ينظّفها في `finally` حتى تبقى `data/` بلا سجلات اصطناعية.

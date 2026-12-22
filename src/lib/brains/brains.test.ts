@@ -51,6 +51,19 @@ test('v4 dedicated omega-* tags win when installed and fall back to qwen tags', 
   assert.match(resolveBrainModel('architect', new Set(['gemini-4-hydrogen'])), /^qwen2\.5-coder:/);
 });
 
+test('dedicated omega-* brains resolve when Ollama reports implicit :latest tags', () => {
+  for (const role of BRAIN_ROLES) {
+    const reported = new Set([`${DEDICATED_BRAIN_TAGS[role]}:latest`, 'qwen2.5-coder:7b']);
+    assert.equal(
+      resolveBrainModel(role, reported),
+      DEDICATED_BRAIN_TAGS[role],
+      `${role} should prefer its installed dedicated brain over a generic 7B model`,
+    );
+  }
+  // Explicitly tagged installed sets still work without a :latest suffix.
+  assert.equal(resolveBrainModel('coder', new Set(['omega-coder'])), 'omega-coder');
+});
+
 test('repo indexer extracts real symbols across five languages with a bounded prompt', () => {
   const root = tempDir('omega-index-');
   const outside = tempDir('omega-index-outside-');

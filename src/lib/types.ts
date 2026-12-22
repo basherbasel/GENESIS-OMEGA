@@ -406,7 +406,7 @@ export interface GovernorStats {
   watchPollSec: number;
 }
 
-export type TopView = 'studio' | 'solutions' | 'watch' | 'vault' | 'migration' | 'dashboard' | 'enterprise';
+export type TopView = 'studio' | 'solutions' | 'watch' | 'vault' | 'migration' | 'dashboard' | 'enterprise' | 'agency';
 
 export interface SolutionDomainSummary {
   id: string;

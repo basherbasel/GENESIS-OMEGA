@@ -6,7 +6,7 @@
 
 | الركن | الملف المرجعي | ما يضمنه |
 |---|---|---|
-| جرد الملفات والاختبارات | `INVENTORY.md` | 192 ملفاً، 43 ملف اختبار، 298 حالة (294 ناجح + 4 POSIX متخطّاة على Windows) — بالأوامر لا بالتقدير |
+| جرد الملفات والاختبارات | `INVENTORY.md` | 222 ملفاً بعد هذا الالتزام (192 متتبَّعة + 30 جديداً)، 56 ملف اختبار، 386 حالة (382 ناجح + 4 POSIX متخطّاة على Windows) — بالأوامر لا بالتقدير |
 | مخزن الحالة | `data/omega_store.db` (WAL) + مرآة `omega_store.json` | كتابة ذرية، وهجرة تلقائية من المرآة عند الاستعادة |
 | البث المباشر | `GET /api/events` (SSE) | `event: ready` و`event: state` و`event: job`، نبضة كل 15 ثانية |
 | المهام الخلفية | `POST /api/jobs` + `GET /api/jobs/:id` | يُعيد `jobId` فوراً؛ الحالة `queued/running/done/failed` وتُدفع عبر SSE |
@@ -24,10 +24,12 @@
 ```
 npm run dev            تشغيل الاستوديو على 127.0.0.1:3000
 npm run backup         نسخ حالة التشغيل
-npm run check          lint + 298 اختبار (294 ناجح + 4 POSIX متخطّاة على Windows) + فحص أسرار + doctor
+npm run check          lint + 386 اختبار (382 ناجح + 4 POSIX متخطّاة على Windows) + فحص أسرار + doctor
+npm run pre-delivery   بوابة ما قبل التسليم: check + build + e2e + فحص الأسرار (exit 1 عند أي فشل أو حذف مرحلة)
+npm run ci:closure     قائمة إغلاق verify-macos-sandbox على 346cf00 (exit 1 ما لم تكن الخضراء موثّقة)
 npm run doctor         فحص جاهزية مفصّل بجدول [✓/✗/—]
 npm run doctor -- --ci فحص CI: البوابات المحمولة تُنفَّذ، والبوابات المضيفة تُعلَن كمتخطاة لا كنجاح صامت
-npm run test:e2e    16 اختبار متصفح حقيقي (Playwright chromium)، منفصل عن npm test
+npm run test:e2e    18 اختبار متصفح حقيقي (Playwright chromium)، منفصل عن npm test
 npm run check:secrets  فحص الملفات المتتبعة لأنماط البيانات السرية
 npm run build          بناء واجهة Vite إلى dist/
 scripts/bootstrap.ps1 [-PullModels]   تهيئة Windows (Node≥20 + Ollama + install + doctor + check)
@@ -118,6 +120,62 @@ curl -X POST http://127.0.0.1:3000/api/v6/execute-batch \
 
 مراحل التدقيق والتطوير تُبثّ على `/api/events` تحت الموضوع `ingest` وتظهر مباشرة في تبويب أوامر الشركة. توزيع الفرقة (`/api/fleet/dispatch`) محدود المعدل ويُبثّ على الموضوع `work_order`، ولوحة «فرقة المتخصصين البرمجيين» في تبويب أوامر الشركة تعرض القدرات وتوجّه المهام وتُظهر تقرير التوزيع وفشله المغلق. منسّق v6 (`/api/v6/execute-ticket` و`/api/v6/execute-batch`) محدود المعدل أيضاً، يبثّ `v6.ticket_progress`/`v6.ticket_complete`/`v6.batch_complete` على `work_order`، ويعرض شريط تقدم حياً لكل تذكرة في لوحة `enterprise-v6`. عند قطع اتصال العميل يُمرَّر `AbortSignal` إلى خط الأنابيب فيتوقف بأمان ويعيد التراجع دون كتابة؛ المهلة الكلية للتحقق تُعاد كـ `VERIFICATION_TIMEOUT` مع قتل شجرة العملية، وأي مستمع SSE/تدقيق تالف معزول عن النتيجة، والتنظيف الدوري يزيل نسخ `omega-v6-sandbox-*` القديمة. عند فشل تحقق حقيقي (لا فشل بوابة أمان/صياغة) يحاول المنسّق شفاءً حتمياً محدوداً (جولتان كحد أقصى، 6 مرشحات/جولة، 8 ملفات و500KB كحد أقصى، إعادة تحقق إلزامية) ضمن أهداف التذكرة فقط، ويُسجَّل القرار في التدقيق تحت `v6.healing`؛ تُقرأ خريطة ملفات مساحة العمل عبر `readWorkspaceFileMap` بحدود `MemoryBudgetGuard` (512KiB/ملف، 1MiB سياق تراكمي، 2GiB RSS)، وأي تجاوز يرفض الشفاء بالخطأ الأصلي مع تراجع كامل.
 
+## طبقات الأعمال والتشغيل (تجاري)
+
+أربع طبقات فوق المنسّق لا تمس `src/lib/ai_pipeline.ts` ولا تُضعف `memory_guard`/`core_laws`/`os_sandbox`، وكلها تفشل مغلقاً: `docs/business-operations-layers.md`.
+
+```bash
+# 1) الاستقبال والتسعير: وصف عميل خام → وثيقة نطاق + تذاكر v6 محدودة بالحجم + عرض وجدول تسليم
+#    src/lib/intake/intake_engine.ts  (runIntake / intakeToJson / intakeToMarkdown)
+#    يرفض الطلبات الفارغة والمتناقضة سلوكياً برموز: EMPTY_REQUEST / CONTRADICTORY_REQUEST
+
+# 2) حزمة التسليم والاعتماد البشري: ملخص غير تقني + تقرير فحوص + changelog + تشغيل + تراجع
+#    src/lib/release/release_packager.ts  (buildReleasePack / recordSignOff / isDeliverable)
+#    البوابة تمنع «جاهز للتسليم» عند فشل أو تحذير حرج: SIGNOFF_BLOCKED
+
+# 3) الفوترة وطلبات التغيير والملكية: سجل JSON محكوم بالتحقق + CSV/Markdown للمحاسبة
+#    src/lib/billing/  (registerProject / raiseChangeRequest / linkChangeRequestTickets / createInvoice)
+#    أي تذكرة خارج العقد → OUT_OF_CONTRACT، وأي ملف قالب نظام في تسليم العميل → IP_VIOLATION
+
+# 4) بوابة ما قبل التسليم: check + build + e2e + فحص الملفات الحساسة (exit 1 عند أي فشل أو حذف مرحلة)
+npm run pre-delivery
+npm run pre-delivery -- --json data/exports/pre-delivery.json --md data/exports/pre-delivery.md
+npm run pre-delivery -- --only check,secrets --fail-fast
+
+# إغلاق حلقة verify-macos-sandbox على 346cf00 (يقرأ git rev-list وdocs/sandbox-threat-model.md فعلياً)
+npm run ci:closure
+npm run ci:closure -- --runs data/ci-runs.json --md data/exports/ci-closure.md
+```
+
+سطح تشغيل الطبقات الأربع عبر HTTP في `src/lib/agency_routes.ts` (تُستدعى من `server.ts`): المسارات خاضعة لبوابة تسجيل الدخول والحد المعدل، وكل تعديل يمرّ على `recordAudit`. الاستقبال وحزم الإصدار وتذاكر الدعم تُحفظ في `data/agency-intake.json` و`data/agency-release.json` و`data/agency-support.json`، ودفتر الفوترة في `data/agency-ledger.json`، جميعها بكتابة ذرّية (`.tmp` ثم `rename`) وإعادة تحقق عند القراءة والكتابة — فيصمد السجل عبر إعادة تشغيل الخادم، ويفشل مستند تالف بـ`500` (`CORRUPT_STORE`). تقرأ لوحة «الوكالة» (`src/components/AgencyView.tsx`) هذه المسارات نفسها و تعرض الأرقام كما هي من القرص. الأخطاء مُصنَّفة: `400` مُدخلات غير صالحة، `404` سجل غير معروف، `409` تكرار معرّف محتوى مشتق (استقبال أو بناء حزمة مختلف لنفس الإصدار)، `422` قرار مستحيل (`CONTRADICTORY_REQUEST` / `SIGNOFF_BLOCKED` / `ALREADY_SIGNED` / `OUT_OF_CONTRACT` / `IP_VIOLATION` / `INVALID_TRANSITION`)، `500` بيانات تالفة — ورسائل عامة لا تسرّب داخلياً.
+
+```bash
+# 1) الاستقبال: وصف خام → وثيقة نطاق + تذاكر v6 + عرض سعر (JSON وMarkdown)
+curl -X POST http://127.0.0.1:3000/api/agency/intake -H 'Content-Type: application/json' \
+  -d '{"clientName":"Northwind","projectTitle":"Warehouse portal","rawBrief":"<40+ حرف وصف غير متناقض>","blueprintId":"web-saas-rbac","currency":"USD","urgency":"standard"}'
+
+# 2) حزمة التسليم ثم الاعتماد البشري (422 SIGNOFF_BLOCKED عند فشل بوابة، 422 ALREADY_SIGNED عند التكرار)
+curl -X POST http://127.0.0.1:3000/api/agency/release/pack -H 'Content-Type: application/json' -d @release-pack.json
+curl -X POST http://127.0.0.1:3000/api/agency/release/signoff -H 'Content-Type: application/json' \
+  -d '{"pack":{"...":"أعد إرسال حزمة /release/pack"},"decision":"approved","approvedBy":"delivery-owner"}'
+
+# 3) دفتر الفوترة وملكية الملفات
+curl http://127.0.0.1:3000/api/agency/ledger
+curl http://127.0.0.1:3000/api/agency/invoices/export.csv
+curl -X POST http://127.0.0.1:3000/api/agency/clients -H 'Content-Type: application/json' -d '{"name":"Northwind","email":"billing@northwind.test"}'
+curl -X POST http://127.0.0.1:3000/api/agency/ip-check -H 'Content-Type: application/json' \
+  -d '{"clientFiles":["src/app.tsx"],"systemTemplateFiles":["templates/system/blueprint.ts"]}'
+
+# 4) تذاكر الدعم وإغلاق CI
+curl -X POST http://127.0.0.1:3000/api/agency/support/tickets -H 'Content-Type: application/json' \
+  -d '{"projectId":"prj-0001","releasedVersion":"1.0.0","deliveredCommit":"346cf00","severity":"sev1","description":"<وصف البلاغ>"}'
+curl "http://127.0.0.1:3000/api/agency/support/tickets?commit=346cf00"
+curl -X POST http://127.0.0.1:3000/api/agency/ci-closure -H 'Content-Type: application/json' \
+  -d '{"runs":[{"job":"verify","commit":"346cf00","conclusion":"success"},{"job":"verify-macos-sandbox","commit":"346cf00","conclusion":"success"}]}'
+```
+
+تذاكر الدعم ما بعد التسليم (`src/lib/support/support_desk.ts`) تربط كل بلاغ بإصدار و`commit` مسلَّمين فعليين مع SLA (sev1=4h … sev4=168h)، ودورة الحياة `open → investigating → fixed → verified → closed` تطلب `resolution` للإغلاق. الاختبار التكاملي `src/lib/agency_flow.test.ts` يمرّ بالطبقات الأربع معاً وقراءة وثيقة التهديد الحقيقية، و`agency_routes.test.ts` يشغّل خادم `express` حقيقياً فوق مجلد بيانات مؤقت (بما فيه إعادة قراءة كل السجلات بخادم ثانٍ بعد إعادة التشغيل)، واختبار Playwright في `e2e/studio.spec.ts` يفتح تبويب «الوكالة» وينشئ نطاقاً وحزمة وتذكرة دعم بعلامة فريدة ثم ينظّفها في `finally` حتى تبقى `data/` بلا سجلات اصطناعية.
+
 ## التهيئة على جهاز جديد
 
 ```powershell
@@ -189,7 +247,7 @@ sh scripts/bootstrap.sh --create-brains
 ## حدود التشغيل
 
 - الخادم افتراضياً يربط على 127.0.0.1 فقط؛ `binding_guard.ts` يرفض 0.0.0.0 بلا `OMEGA_API_KEY`.
-- rate limit مطبّق على `/api/projects` و`/api/voice/*` و`/api/solutions/generate` و`/api/fleet/dispatch` و`/api/v6/*` بـ 120/دقيقة؛ يمكن تضييقه بـ `OMEGA_RATE_LIMIT_MAX`.
+- rate limit مطبّق على `/api/projects` و`/api/voice/*` و`/api/solutions/generate` و`/api/fleet/dispatch` و`/api/v6/*` و`/api/agency/*` بـ 120/دقيقة؛ يمكن تضييقه بـ `OMEGA_RATE_LIMIT_MAX`.
 - طلبات v6 الطويلة تحترم قطع الاتصال والمهلة الكلية (`VERIFICATION_TIMEOUT`)؛ لا تُرسل استجابة إذا أُغلق الاتصال، وتُنظَّف النسخ المؤقتة في `finally`.
 - بقية مسارات `/api/*` و`/sandbox/*` غير محدودة؛ لا تعرض المنفذ للشبكة.
 - `/api/projects/:id/sandbox/start` يشغّل العملية داخل Job Object على Windows؛ الإيقاف يقتل الأبناء تلقائياً. على Linux يُغلَّف التشغيل بـ `bwrap` (جذر tmpfs فارغ ومسارات نظام/سلسلة أدوات منسّقة للقراءة فقط، و`--unshare-net` في وضع `isolated`) وعلى macOS بـ `sandbox-exec` (Seatbelt `(deny default)` بقاعدة `file-read*` محصورة و`(deny network*)` في وضع `isolated`).
