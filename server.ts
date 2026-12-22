@@ -1,13 +1,5 @@
 import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import {
-  buildSessionCookie,
-  createLoginThrottle,
-  newSessionToken,
-  parseCookieHeader,
-  SESSION_COOKIE_NAME,
-  timingSafeEqualStrings,
-} from './src/lib/auth';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,6 +9,7 @@ import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 import { synthesizeProject } from './src/lib/ai_pipeline';
 import { assertSecureBinding } from './src/lib/binding_guard';
+import { createApiAuth } from './src/lib/api_auth';
 import {
   GEMINI_FALLBACK_SOURCE,
   cloudEgressTag,
@@ -1099,30 +1092,9 @@ async function startServer() {
 
   // Optional authentication. When OMEGA_API_KEY is set, every API/sandbox
   // route requires the HttpOnly session cookie issued by /api/auth/login.
-  let sessionToken = newSessionToken();
-  const loginThrottle = createLoginThrottle();
-  const authRequired = () => Boolean((process.env.OMEGA_API_KEY || '').trim());
-  // Logout is intentionally not public: rotating the shared session token
-  // requires a valid authenticated cookie, otherwise anyone could invalidate
-  // the owner's session.
-  const publicAuthPaths = new Set(['/api/auth/status', '/api/auth/login']);
-
-  app.use((req, res, next) => {
-    if (!authRequired() || publicAuthPaths.has(req.path)) {
-      next();
-      return;
-    }
-    if (!req.path.startsWith('/api/') && !req.path.startsWith('/sandbox/')) {
-      next();
-      return;
-    }
-    const cookieToken = parseCookieHeader(req.headers.cookie, SESSION_COOKIE_NAME);
-    if (cookieToken && timingSafeEqualStrings(cookieToken, sessionToken)) {
-      next();
-      return;
-    }
-    res.status(401).json({ error: 'غير مصرح: يلزم تسجيل الدخول أولاً.', authRequired: true });
-  });
+  // Logic lives in src/lib/api_auth.ts so it can be tested over a real socket.
+  const apiAuth = createApiAuth({ getApiKey: () => process.env.OMEGA_API_KEY || '' });
+  app.use(apiAuth.middleware);
 
   // Fixed-window limiter on the expensive routes. Defaults are generous for a
   // single-user workshop; OMEGA_RATE_LIMIT_* can tighten them when needed.
@@ -1176,47 +1148,12 @@ async function startServer() {
     defaultJson(req, res, next);
   });
 
-  app.get('/api/auth/status', (_req, res) => {
-    const required = authRequired();
-    const cookieToken = parseCookieHeader(_req.headers.cookie, SESSION_COOKIE_NAME);
-    res.json({
-      authRequired: required,
-      authenticated: !required || Boolean(cookieToken && timingSafeEqualStrings(cookieToken, sessionToken)),
-    });
-  });
-
-  app.post('/api/auth/login', (req, res) => {
-    const expected = (process.env.OMEGA_API_KEY || '').trim();
-    if (!expected) {
-      res.json({ ok: true, authRequired: false });
-      return;
-    }
-    const clientKey = String(req.body?.apiKey || '');
-    const clientId = req.ip || 'unknown';
-    if (loginThrottle.isBlocked(clientId)) {
-      res.status(429).json({ error: 'محاولات دخول كثيرة؛ حاول مرة أخرى لاحقاً.' });
-      return;
-    }
-    if (!timingSafeEqualStrings(clientKey, expected)) {
-      loginThrottle.recordFailure(clientId);
-      res.status(401).json({ error: 'مفتاح الدخول غير صحيح.' });
-      return;
-    }
-    loginThrottle.clear(clientId);
-    res.setHeader(
-      'Set-Cookie',
-      buildSessionCookie(sessionToken, {
-        secure: req.secure || process.env.OMEGA_COOKIE_SECURE === '1',
-      }),
-    );
-    res.json({ ok: true, authRequired: true });
-  });
-
-  app.post('/api/auth/logout', (_req, res) => {
-    sessionToken = newSessionToken();
-    res.setHeader('Set-Cookie', `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`);
-    res.json({ ok: true });
-  });
+  app.get('/api/auth/status', apiAuth.statusHandler);
+  app.post('/api/auth/login', apiAuth.loginHandler);
+  // Logout is intentionally not public: rotating the shared session token
+  // requires a valid authenticated cookie, otherwise anyone could invalidate
+  // the owner's session (enforced inside createApiAuth).
+  app.post('/api/auth/logout', apiAuth.logoutHandler);
 
   // Probe the local runtime before the store seed so local-first routing can
   // prefer models that are genuinely installed on this machine.

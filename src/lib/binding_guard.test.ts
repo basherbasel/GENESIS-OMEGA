@@ -24,3 +24,20 @@ test('a non-loopback bind with a key is accepted', () => {
   assert.doesNotThrow(() => assertSecureBinding('0.0.0.0', 'a-long-random-key'));
   assert.equal(isLoopbackHost('0.0.0.0'), false);
 });
+
+test('a LAN/host-name bind without OMEGA_API_KEY fails closed and says why', () => {
+  for (const host of ['192.168.1.10', '10.0.0.5', 'studio.internal']) {
+    assert.equal(isLoopbackHost(host), false, `${host} is not loopback`);
+    assert.throws(
+      () => assertSecureBinding(host, undefined),
+      (err: unknown) =>
+        err instanceof InsecureBindingError &&
+        err.code === 'INSECURE_BINDING' &&
+        // The operator gets an actionable message that carries no secret.
+        err.message.includes('OMEGA_API_KEY') &&
+        err.message.includes(host),
+      `${host} must refuse to bind without a key`,
+    );
+    assert.doesNotThrow(() => assertSecureBinding(host, 'a-long-random-key'));
+  }
+});
