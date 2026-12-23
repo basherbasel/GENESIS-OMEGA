@@ -15,7 +15,6 @@ import {
   cloudEgressTag,
   createGeminiClient,
   geminiFallbackDisabledBody,
-  geminiFallbackStatus,
   isGeminiFallbackEnabled,
   safeGeminiError,
 } from './src/lib/gemini_fallback';
@@ -46,20 +45,19 @@ import {
   detectLegacyFiles,
   modernizeLegacyFiles,
 } from './src/lib/legacy';
-import { PiperNeuralVoiceEngine, resolveVoiceCacheFile, toVoiceAudioUrl } from './src/lib/piper_tts';
+import { PiperNeuralVoiceEngine, toVoiceAudioUrl } from './src/lib/piper_tts';
+import { registerVoiceAudioRoutes } from './src/lib/voice_audio_routes';
+import { registerStatusRoutes } from './src/lib/status_routes';
+import { registerModelRoutes } from './src/lib/model_routes';
 import {
-  AVAILABLE_MODELS,
-  findLocalModel,
   hasInstalledTag,
   isLocalModelId,
-  LOCAL_CODING_MODELS,
   resolveAsymmetricRouting,
   setInstalledLocalModels,
 } from './src/lib/routing';
 import {
   OLLAMA_BASE_URL,
   probeOllama,
-  pullOllamaModel,
   type OllamaStatus,
 } from './src/lib/ollama_client';
 import { formatSseFrame, studioEvents } from './src/lib/event_bus';
@@ -1515,29 +1513,7 @@ async function startServer() {
   };
 
   // Secure, cache-friendly delivery of locally synthesized Piper WAV files.
-  app.get('/api/voice/audio/:filename', (req, res) => {
-    const wavFile = resolveVoiceCacheFile(piperTts.cacheDir, req.params.filename);
-    if (!wavFile) {
-      res.status(404).json({ error: 'audio_not_found' });
-      return;
-    }
-    let stat: fs.Stats;
-    try {
-      stat = fs.statSync(wavFile);
-    } catch {
-      res.status(404).json({ error: 'audio_not_found' });
-      return;
-    }
-    if (!stat.isFile()) {
-      res.status(404).json({ error: 'audio_not_found' });
-      return;
-    }
-    res.setHeader('Content-Type', 'audio/wav');
-    res.setHeader('Content-Length', String(stat.size));
-    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    fs.createReadStream(wavFile).pipe(res);
-  });
+  registerVoiceAudioRoutes(app, { getCacheDir: () => piperTts.cacheDir });
 
   // Live Sandbox Endpoint Router (Real live HTTP proxy to spawned OS process + safe fallback)
   app.get('/sandbox/:id/health', async (req, res) => {
@@ -1681,93 +1657,25 @@ code{background:#020617;padding:2px 6px;border-radius:4px;color:#38bdf8}</style>
   });
 
   // 1. System Status, Asymmetric Routing & EcoResourceGovernor
-  app.get('/api/status', (_req, res) => {
-    const governor = getGovernorStats();
-    const fallbackStatus = geminiFallbackStatus();
-    // Capabilities report what will actually run: the cloud model only counts
-    // when the fallback is explicitly enabled, not merely configured.
-    const hasGemini = fallbackStatus.enabled;
-    const piperStatus = piperTts.status();
-    const availableModels = AVAILABLE_MODELS.map((m) => ({
-      ...m,
-      installed: localModelStatus.models.includes(m.id),
-    }));
-    res.json({
-      governor,
-      activeRouting: resolveAsymmetricRouting(governor),
-      availableModels,
-      ecosystemsCount: Object.keys(ECOSYSTEM_CATALOG).length,
-      geminiConfigured: fallbackStatus.configured,
-      geminiFallback: { enabled: fallbackStatus.enabled, reason: fallbackStatus.reason },
-      localModels: {
-        online: localModelStatus.online,
-        baseUrl: localModelStatus.baseUrl,
-        version: localModelStatus.version,
-        installedCount: localModelStatus.models.length,
-        catalogCount: LOCAL_CODING_MODELS.length,
-        checkedAt: localModelStatus.checkedAt,
-        installed: localModelStatus.models,
-        recommended: resolveAsymmetricRouting(governor),
-        localFirst: process.env.OMEGA_LOCAL_FIRST === '1',
-      },
-      piper_tts: piperStatus,
-      voice: {
-        offline_stt_ready: Boolean(offlineSttConfig),
-        offline_stt_engine: offlineSttConfig?.engine || null,
-        bilingual_tts: Boolean(piperStatus.bilingual_ready),
-        piper: piperStatus,
-      },
-      capabilities: {
-        ttsModel: piperStatus.offline_neural_ready
-          ? 'piper-offline-neural'
-          : hasGemini
-            ? geminiModel('tts')
-            : 'web-speech-fallback',
-        cognitiveModel: hasGemini ? geminiModel('flash') : 'deterministic-nlu',
-        transcribeModel: offlineSttConfig ? offlineSttConfig.engine : 'browser-speech-api',
-        sbomSpec: 'CycloneDX 1.5',
-        autonomousHealer: 'diagnose-patch-verify-accept',
-      },
-      totals: {
-        projects: store.projects.length,
-        verified: store.projects.filter((p) => p.status === 'verified').length,
-        vaultRules: store.vault.length,
-        activeWatches: store.watches.filter((w) => w.enabled).length,
-      },
-    });
+  registerStatusRoutes(app, {
+    getGovernorStats,
+    getLocalModelStatus: () => localModelStatus,
+    getPiperStatus: () => piperTts.status(),
+    getOfflineSttConfig: () => offlineSttConfig,
+    getTotals: () => ({
+      projects: store.projects.length,
+      verified: store.projects.filter((p) => p.status === 'verified').length,
+      vaultRules: store.vault.length,
+      activeWatches: store.watches.filter((w) => w.enabled).length,
+    }),
+    isLocalFirst: () => process.env.OMEGA_LOCAL_FIRST === '1',
   });
 
   // 1b. Local model catalog (Ollama) — discovery, probe and explicit opt-in pull.
-  app.get('/api/models', (_req, res) => {
-    res.json({
-      runtime: 'ollama',
-      status: localModelStatus,
-      catalog: LOCAL_CODING_MODELS.map((m) => ({
-        ...m,
-        installed: localModelStatus.models.includes(m.id),
-      })),
-      recommended: resolveAsymmetricRouting(getGovernorStats()),
-    });
-  });
-
-  app.post('/api/models/probe', async (_req, res) => {
-    res.json(await refreshLocalModelStatus());
-  });
-
-  app.post('/api/models/pull', async (req, res) => {
-    const id = String(req.body?.id || '').trim();
-    const model = findLocalModel(id);
-    if (!model) {
-      res.status(400).json({ error: 'نموذج غير معروف في الكتالوج.', available: LOCAL_CODING_MODELS.map((m) => m.id) });
-      return;
-    }
-    const result = await pullOllamaModel(model.id);
-    if (!result.ok) {
-      res.status(400).json({ error: result.error || 'تعذر تنزيل النموذج.' });
-      return;
-    }
-    await refreshLocalModelStatus();
-    res.json({ pulled: model.id, status: localModelStatus });
+  registerModelRoutes(app, {
+    getLocalModelStatus: () => localModelStatus,
+    refreshLocalModelStatus,
+    getGovernorStats,
   });
 
   // 1c. Server-Sent Events: push state changes instead of polling from the UI.
