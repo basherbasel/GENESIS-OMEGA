@@ -84,3 +84,54 @@ test('hash-chained ledger detects field edits, deletion and reordering', () => {
   const reordered = verifyLedgerIntegrity([store.rows[1], store.rows[0], store.rows[2]]);
   assert.equal(reordered.valid, false);
 });
+
+test('taint scanner tracks cross-file flows from source exporters and into sink wrappers', () => {
+  const findings = scanTaintFlows({
+    'src/shell.ts': [
+      'import { execSync } from "node:child_process";',
+      'export function runShell(cmd: string) {',
+      '  return execSync(cmd);',
+      '}',
+    ].join('\n'),
+    'src/routes.ts': [
+      'import { runShell } from "./shell";',
+      'const cmd = req.query.cmd;',
+      'runShell(cmd);',
+    ].join('\n'),
+    'py_inputs.py': [
+      'def get_user_arg():',
+      '    raw = request.args.get("file")',
+      '    return raw',
+    ].join('\n'),
+    'py_worker.py': [
+      'from py_inputs import get_user_arg',
+      'target = get_user_arg()',
+      'open(target, "r")',
+    ].join('\n'),
+  });
+
+  const tsCross = findings.find((f) => f.file === 'src/routes.ts' && f.cweId === 'CWE-78');
+  assert.ok(tsCross, 'should detect cross-file command injection in src/routes.ts');
+  assert.equal(tsCross.crossFileFrom, 'src/shell.ts');
+
+  const pyCross = findings.find((f) => f.file === 'py_worker.py' && f.cweId === 'CWE-22');
+  assert.ok(pyCross, 'should detect cross-file path traversal in py_worker.py');
+  assert.equal(pyCross.crossFileFrom, 'py_inputs.py');
+
+  // Sanitized cross-file call must not trigger a finding.
+  const clean = scanTaintFlows({
+    'src/fs_helper.ts': [
+      'import fs from "node:fs";',
+      'export function readDoc(p: string) {',
+      '  const safe = isSafeRelativePath(p);',
+      '  return fs.readFileSync(safe, "utf8");',
+      '}',
+    ].join('\n'),
+    'src/handler.ts': [
+      'import { readDoc } from "./fs_helper";',
+      'const userPath = req.params.path;',
+      'readDoc(userPath);',
+    ].join('\n'),
+  });
+  assert.deepEqual(clean, []);
+});

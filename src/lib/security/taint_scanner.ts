@@ -18,6 +18,7 @@ export interface TaintFinding {
   sink: string;
   cweId: TaintCwe;
   remediation: string;
+  crossFileFrom?: string;
 }
 
 interface LanguageRules {
@@ -144,22 +145,175 @@ function usesTainted(line: string, names: Set<string>): boolean {
   return false;
 }
 
-/** Real per-line source-to-sink propagation with a conservative sanitizer gate. */
+interface SinkWrapper {
+  file: string;
+  fnName: string;
+  line: number;
+  cweId: TaintCwe;
+  remediation: string;
+}
+
+interface SourceExporter {
+  file: string;
+  fnName: string;
+}
+
+function resolveRelativeTarget(fromFile: string, spec: string, allFiles: Set<string>): string | null {
+  if (!spec.startsWith('.')) return null;
+  const baseDir = path.posix.dirname(fromFile.split(path.sep).join('/'));
+  const joined = path.posix.normalize(path.posix.join(baseDir, spec));
+  const candidates = [
+    joined,
+    `${joined}.ts`,
+    `${joined}.tsx`,
+    `${joined}.js`,
+    `${joined}.mjs`,
+    `${joined}.py`,
+    `${joined}/index.ts`,
+    `${joined}/index.js`,
+  ];
+  return candidates.find((c) => allFiles.has(c)) || null;
+}
+
+function extractModuleImports(file: string, raw: string, allFiles: Set<string>): Array<{ target: string; names: string[] }> {
+  const out: Array<{ target: string; names: string[] }> = [];
+  const lines = raw.split('\n').slice(0, MAX_LINES);
+  for (const line of lines) {
+    const jsMatch = line.match(/^\s*import\s+(?:\{([^}]+)\}|([A-Za-z_$][\w$]*))\s+from\s+['"]([^'"]+)['"]/);
+    if (jsMatch) {
+      const target = resolveRelativeTarget(file, jsMatch[3], allFiles);
+      if (target) {
+        const names = jsMatch[1]
+          ? jsMatch[1].split(',').map((s) => s.trim().split(/\s+as\s+/).pop()!.trim()).filter(Boolean)
+          : [jsMatch[2]];
+        out.push({ target, names });
+      }
+      continue;
+    }
+    const pyMatch = line.match(/^\s*from\s+(\.{1,2}[A-Za-z0-9_.]*|[A-Za-z0-9_]+)\s+import\s+([A-Za-z0-9_,\s*]+)/);
+    if (pyMatch) {
+      const mod = pyMatch[1].replace(/\./g, '/');
+      const target = resolveRelativeTarget(file, mod.startsWith('.') ? mod : `./${mod}`, allFiles)
+        || (allFiles.has(`${mod}.py`) ? `${mod}.py` : null);
+      if (target) {
+        const names = pyMatch[2].split(',').map((s) => s.trim().split(/\s+as\s+/).pop()!.trim()).filter(Boolean);
+        out.push({ target, names });
+      }
+    }
+  }
+  return out;
+}
+
+function extractFileSummaries(file: string, raw: string, rules: LanguageRules): {
+  sinkWrappers: SinkWrapper[];
+  sourceExporters: SourceExporter[];
+} {
+  const sinkWrappers: SinkWrapper[] = [];
+  const sourceExporters: SourceExporter[] = [];
+  const lines = raw.split('\n').slice(0, MAX_LINES);
+
+  let currentFn: string | null = null;
+  let currentParams = new Set<string>();
+  let currentSanitized = new Set<string>();
+  let fnHasSource = false;
+  let braceDepth = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const jsFn = line.match(/(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(([^)]*)\)/);
+    const pyFn = line.match(/^\s*def\s+([A-Za-z_]\w*)\s*\(([^)]*)\)\s*:/);
+    const fnMatch = jsFn || pyFn;
+    if (fnMatch) {
+      currentFn = fnMatch[1];
+      currentParams = new Set(
+        fnMatch[2]
+          .split(',')
+          .map((p) => p.trim().split(/[:=]/)[0].trim())
+          .filter((p) => p.length > 0 && /^[A-Za-z_$][\w$]*$/.test(p)),
+      );
+      currentSanitized = new Set();
+      fnHasSource = false;
+      braceDepth = (line.match(/\{/g) || []).length - (line.match(/\}/g) || []).length;
+      continue;
+    }
+
+    if (currentFn) {
+      if (rules.sources.some((r) => r.test(line))) fnHasSource = true;
+      if (SANITIZERS.test(line)) {
+        for (const p of currentParams) if (line.includes(p)) currentSanitized.add(p);
+      }
+      for (const sink of rules.sinks) {
+        if (!sink.regex.test(line)) continue;
+        const paramUsed = Array.from(currentParams).some(
+          (p) => !currentSanitized.has(p) && new RegExp(`\\b${p.replace(/[$]/g, '\\$')}\\b`).test(line),
+        );
+        if (paramUsed) {
+          sinkWrappers.push({
+            file,
+            fnName: currentFn,
+            line: i + 1,
+            cweId: sink.cweId,
+            remediation: sink.remediation,
+          });
+        }
+      }
+      if (fnHasSource && /\breturn\b/.test(line)) {
+        sourceExporters.push({ file, fnName: currentFn });
+      }
+      braceDepth += (line.match(/\{/g) || []).length - (line.match(/\}/g) || []).length;
+      if (jsFn === null && pyFn === null && braceDepth <= 0 && !/^\s+/.test(line) && line.trim().length > 0) {
+        currentFn = null;
+      }
+    }
+  }
+  return { sinkWrappers, sourceExporters };
+}
+
+/** Real per-line and cross-file source-to-sink propagation with a conservative sanitizer gate. */
 export function scanTaintFlows(
   files: Record<string, string>,
   options: { maxFiles?: number; maxFindings?: number } = {},
 ): TaintFinding[] {
   const findings: TaintFinding[] = [];
+  const seenIds = new Set<string>();
   const maxFiles = Math.max(1, options.maxFiles ?? MAX_FILES);
   const maxFindings = Math.max(1, options.maxFindings ?? MAX_FINDINGS);
   const entries = Object.entries(files).sort((a, b) => a[0].localeCompare(b[0])).slice(0, maxFiles);
+  const allFileKeys = new Set(entries.map(([f]) => f.split(path.sep).join('/')));
 
-  for (const [file, raw] of entries) {
+  const pushFinding = (finding: TaintFinding): boolean => {
+    if (seenIds.has(finding.id)) return findings.length < maxFindings;
+    seenIds.add(finding.id);
+    findings.push(finding);
+    return findings.length < maxFindings;
+  };
+
+  const wrappersByFile = new Map<string, Map<string, SinkWrapper[]>>();
+  const exportersByFile = new Map<string, Set<string>>();
+
+  // Pass 1: intra-file taint scan + build per-file exported sink/source summaries.
+  for (const [rawFile, raw] of entries) {
+    const file = rawFile.split(path.sep).join('/');
     const rules = rulesFor(file);
     if (!rules) continue;
+    const summary = extractFileSummaries(file, raw, rules);
+    if (summary.sinkWrappers.length > 0) {
+      const byFn = new Map<string, SinkWrapper[]>();
+      for (const w of summary.sinkWrappers) {
+        const list = byFn.get(w.fnName) || [];
+        list.push(w);
+        byFn.set(w.fnName, list);
+      }
+      wrappersByFile.set(file, byFn);
+    }
+    if (summary.sourceExporters.length > 0) {
+      exportersByFile.set(file, new Set(summary.sourceExporters.map((e) => e.fnName)));
+    }
+
     const lines = raw.split('\n').slice(0, MAX_LINES);
     let carried = new Set<string>();
-    lines.forEach((line, index) => {
+    for (let index = 0; index < lines.length; index++) {
+      const line = lines[index];
       const isSource = rules.sources.some((regex) => regex.test(line));
       carried = taintedNames(line, rules.sources, carried);
       if (SANITIZERS.test(line)) {
@@ -170,19 +324,129 @@ export function scanTaintFlows(
         const direct = isSource && usesTainted(line, carried);
         const propagated = usesTainted(line, carried);
         if (!direct && !propagated) continue;
-        findings.push({
-          id: `taint-${file}-${index + 1}-${sink.cweId}`,
-          file,
-          line: index + 1,
-          source: isSource ? (rules.sources.find((regex) => regex.test(line))?.source || 'untrusted-input') : 'tainted-variable',
-          sink: sink.regex.source,
-          cweId: sink.cweId,
-          remediation: sink.remediation,
-        });
-        if (findings.length >= maxFindings) return;
+        if (
+          !pushFinding({
+            id: `taint-${file}-${index + 1}-${sink.cweId}`,
+            file,
+            line: index + 1,
+            source: isSource ? (rules.sources.find((regex) => regex.test(line))?.source || 'untrusted-input') : 'tainted-variable',
+            sink: sink.regex.source,
+            cweId: sink.cweId,
+            remediation: sink.remediation,
+          })
+        ) {
+          return findings;
+        }
       }
-    });
+    }
+  }
+
+  // Pass 2: cross-file taint propagation through relative/module imports.
+  for (const [rawFile, raw] of entries) {
     if (findings.length >= maxFindings) break;
+    const file = rawFile.split(path.sep).join('/');
+    const rules = rulesFor(file);
+    if (!rules) continue;
+    const imports = extractModuleImports(file, raw, allFileKeys);
+    if (imports.length === 0) continue;
+
+    const importedSinks = new Map<string, SinkWrapper[]>();
+    const importedSources = new Map<string, string>();
+    for (const imp of imports) {
+      const targetWrappers = wrappersByFile.get(imp.target);
+      const targetExporters = exportersByFile.get(imp.target);
+      for (const name of imp.names) {
+        const w = targetWrappers?.get(name);
+        if (w) importedSinks.set(name, w);
+        if (targetExporters?.has(name)) importedSources.set(name, imp.target);
+      }
+    }
+    if (importedSinks.size === 0 && importedSources.size === 0) continue;
+
+    const lines = raw.split('\n').slice(0, MAX_LINES);
+    let carried = new Set<string>();
+    const varOrigins = new Map<string, string>();
+    for (let index = 0; index < lines.length; index++) {
+      const line = lines[index];
+      const externalSources: RegExp[] = [...rules.sources];
+      let lineOrigin: string | undefined;
+      for (const [srcFn, originFile] of importedSources.entries()) {
+        if (new RegExp(`\\b${srcFn}\\s*\\(`).test(line)) {
+          externalSources.push(new RegExp(`\\b${srcFn}\\s*\\(`));
+          lineOrigin = originFile;
+        }
+      }
+      const prevCarried = carried;
+      carried = taintedNames(line, externalSources, carried);
+      if (lineOrigin) {
+        for (const name of carried) {
+          if (!prevCarried.has(name)) varOrigins.set(name, lineOrigin);
+        }
+      }
+      if (SANITIZERS.test(line)) {
+        for (const name of Array.from(carried)) {
+          if (line.includes(name)) {
+            carried.delete(name);
+            varOrigins.delete(name);
+          }
+        }
+      }
+      const resolvedOrigin =
+        lineOrigin ||
+        Array.from(carried)
+          .filter((name) => new RegExp(`\\b${name.replace(/[$]/g, '\\$')}\\b`).test(line))
+          .map((name) => varOrigins.get(name))
+          .find((o): o is string => Boolean(o));
+
+      // Check calls to imported sink wrappers with tainted arguments.
+      for (const [sinkFn, wrappers] of importedSinks.entries()) {
+        const callMatch = line.match(new RegExp(`\\b${sinkFn}\\s*\\(([^)]*)\\)`));
+        if (!callMatch) continue;
+        const argText = callMatch[1];
+        const argTainted =
+          usesTainted(argText, carried) ||
+          externalSources.some((r) => r.test(argText));
+        if (!argTainted || SANITIZERS.test(argText)) continue;
+        for (const w of wrappers) {
+          if (
+            !pushFinding({
+              id: `taint-xfile-${file}-${index + 1}-${w.file}-${w.cweId}`,
+              file,
+              line: index + 1,
+              source: resolvedOrigin ? `cross-file:${resolvedOrigin}` : 'tainted-variable',
+              sink: `cross-file:${w.file}:${w.fnName} (line ${w.line})`,
+              cweId: w.cweId,
+              remediation: w.remediation,
+              crossFileFrom: w.file,
+            })
+          ) {
+            return findings;
+          }
+        }
+      }
+
+      // Check local sinks fed by an imported tainted source function.
+      if (resolvedOrigin || carried.size > 0) {
+        for (const sink of rules.sinks) {
+          if (!sink.regex.test(line)) continue;
+          if (!usesTainted(line, carried)) continue;
+          if (
+            !pushFinding({
+              id: `taint-${file}-${index + 1}-${sink.cweId}`,
+              file,
+              line: index + 1,
+              source: resolvedOrigin ? `cross-file:${resolvedOrigin}` : 'tainted-variable',
+              sink: sink.regex.source,
+              cweId: sink.cweId,
+              remediation: sink.remediation,
+              crossFileFrom: resolvedOrigin,
+            })
+          ) {
+            return findings;
+          }
+        }
+      }
+    }
   }
   return findings;
 }

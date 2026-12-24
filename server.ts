@@ -628,7 +628,33 @@ async function runPipelineSynthesis(params: {
 
   // Execute real OS verification on disk inside a confined project workspace
   const workspaceDir = path.join(DATA_DIR, 'workspaces', `project_${params.id}`);
-  const verification = await verifyProjectWorkspace(workspaceDir, files, eco.key);
+  let verification = await verifyProjectWorkspace(workspaceDir, files, eco.key);
+  let healingReport: ProjectRecord['healing'] | undefined;
+
+  if (verification.exitCode !== 0 || !verification.redTeamPassed) {
+    const healOutcome = await healProject({
+      projectId: params.id,
+      files,
+      ecosystemKey: eco.key,
+      baselineVerification: verification,
+      workspaceRoot: path.join(DATA_DIR, 'workspaces'),
+      maxIterations: 2,
+      breaker: new HealCycleBreaker(),
+      verify: (candidateFiles, dir) => verifyProjectWorkspace(dir, candidateFiles, eco.key),
+    });
+    healingReport = healOutcome.report;
+    if (healOutcome.report.status === 'stagnant') {
+      runtimeTelemetry.stagnationBreaks += 1;
+      recordAudit('heal_stagnation', `project_${params.id}`, {
+        status: 'stagnant',
+        attempts: healOutcome.report.attempts.length,
+      });
+    }
+    if (healOutcome.report.attempts.length > 0) {
+      files = healOutcome.files;
+      verification = await verifyProjectWorkspace(workspaceDir, files, eco.key);
+    }
+  }
 
   const secScan = scanSecretsAndSecurity(files);
   const diagrams = buildArchitectureDiagrams(params.title, params.prompt, files);
@@ -687,6 +713,11 @@ async function runPipelineSynthesis(params: {
       ? `[Stage 2b · Legacy Agent] تم اكتشاف كود قديم (${legacyMigration.legacyDetected.map((d) => d.language).join(', ')}) وترحيله مع اختبارات تطابق.`
       : `[Stage 3 · Real OS Verify (${verification.runtime})] تنفيذ الاختبارات الفعلية على القرص: ${verification.testsPassed}/${verification.testsExecuted} نجحت (exit=${verification.exitCode}).`,
     `[Stage 3b · Subprocess Output]\n${verification.outputSnippet}`,
+    ...(healingReport
+      ? [
+          `[Stage 3c · Closed-Loop Healer] الحالة: ${healingReport.status} | محاولات معتمدة: ${healingReport.attempts.length} | النتيجة: ${healingReport.initialScore} -> ${healingReport.finalScore}`,
+        ]
+      : []),
     `[Stage 4 · Security & SBOM] فحص الأسرار: ${secScan.secrets.length} تسريب | إصدار CycloneDX 1.5 SHA-256.`,
     `[Stage 5 · Red-Team Fuzz (${routingUsed.red_team})] فحص السكربتات والحقن: ${redTeamStatus === 'survived' ? 'صامد 100%' : 'يتطلب معالجة'} | التراجع الذري: ${rollbackOutcome.rollback.applied ? 'مُفعّل' : 'غير مطلوب'}.`,
     `[Stage 6 · Synthesizer (${routingUsed.synthesizer_healer})] اكتمل التدقيق بنجاح — النتيجة النهائية: ${score}/100.`,
@@ -727,6 +758,7 @@ async function runPipelineSynthesis(params: {
     discoveredEndpoints,
     rollbackSummary: rollbackOutcome.rollback,
     verification,
+    healing: healingReport,
     synthesisEngine,
   };
 }
@@ -1099,16 +1131,26 @@ async function startServer() {
   const rateMax = Math.max(1, Number(process.env.OMEGA_RATE_LIMIT_MAX || 120));
   const rateWindowMs = Math.max(1000, Number(process.env.OMEGA_RATE_LIMIT_WINDOW_MS || 60_000));
   const apiLimiter = new RateLimiter(rateMax, rateWindowMs);
-  const limitedPath = (p: string) =>
-    p.startsWith('/api/projects') ||
-    p.startsWith('/api/voice/') ||
-    p.startsWith('/api/solutions/generate') ||
-    p.startsWith('/api/fleet/dispatch') ||
-    p.startsWith('/api/v6/') ||
-    p.startsWith('/api/agency/');
+  const limitedPath = (method: string, p: string) => {
+    if (!p.startsWith('/api/')) return false;
+    if (p === '/api/events' || p === '/api/status' || p === '/api/health' || p.startsWith('/api/auth/')) {
+      return false;
+    }
+    if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+      return true;
+    }
+    return (
+      p.startsWith('/api/projects') ||
+      p.startsWith('/api/voice/') ||
+      p.startsWith('/api/solutions/generate') ||
+      p.startsWith('/api/fleet/dispatch') ||
+      p.startsWith('/api/v6/') ||
+      p.startsWith('/api/agency/')
+    );
+  };
 
   app.use((req, res, next) => {
-    if (!limitedPath(req.path)) {
+    if (!limitedPath(req.method, req.path)) {
       next();
       return;
     }
