@@ -1,15 +1,17 @@
-﻿import fs from 'node:fs';
+import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { spawnIsolated } from '../os_sandbox.js';
 import { MemoryBudgetGuard } from '../runtime/memory_guard.js';
 
 export interface ArtifactVerificationResult {
   ok: boolean;
   checkedFiles: string[];
   runtime?: string;
+  isolated?: boolean;
   executionOutput?: string;
   errorCode?: string;
 }
@@ -187,6 +189,153 @@ export function verifyAndRunLocalArtifact(
       ok: true,
       checkedFiles: [entryRelativePath],
       runtime: spec.runtime,
+      executionOutput: lastStdout,
+    };
+  } finally {
+    for (const p of spec.cleanupPaths || []) {
+      try {
+        if (fs.existsSync(p)) fs.rmSync(p, { force: true });
+      } catch {
+        // Best-effort cleanup of compiled temporary binary.
+      }
+    }
+  }
+}
+
+/**
+ * Executes a generated local artifact inside an OS-isolated sandbox (`network: 'isolated'`).
+ * Fails closed with `SANDBOX_UNAVAILABLE` if OS isolation is unavailable on the host.
+ */
+export async function verifyAndRunLocalArtifactIsolated(
+  projectDir: string,
+  entryRelativePath: string,
+  options: { guard?: MemoryBudgetGuard; timeoutMs?: number; execute?: boolean } = {}
+): Promise<ArtifactVerificationResult> {
+  const guard = options.guard ?? new MemoryBudgetGuard();
+  guard.assertWithinBudget('artifact_runner_isolated_start');
+
+  const resolvedRoot = path.resolve(projectDir);
+  const resolvedEntry = path.resolve(resolvedRoot, entryRelativePath);
+
+  if (!resolvedEntry.startsWith(resolvedRoot + path.sep) && resolvedEntry !== resolvedRoot) {
+    return { ok: false, checkedFiles: [], isolated: true, errorCode: 'PATH_TRAVERSAL_BLOCKED' };
+  }
+  if (!fs.existsSync(resolvedEntry)) {
+    return { ok: false, checkedFiles: [], isolated: true, errorCode: 'ENTRY_FILE_NOT_FOUND' };
+  }
+  if (fs.lstatSync(resolvedEntry).isSymbolicLink()) {
+    return { ok: false, checkedFiles: [], isolated: true, errorCode: 'SYMLINK_BLOCKED' };
+  }
+
+  const content = fs.readFileSync(resolvedEntry, 'utf8');
+  guard.assertPayloadSize(content, `entry:${entryRelativePath}`);
+
+  if (!options.execute) {
+    return { ok: true, checkedFiles: [entryRelativePath], isolated: true };
+  }
+
+  const spec = buildExecutionSpec(resolvedEntry);
+  if (!spec) {
+    return {
+      ok: false,
+      checkedFiles: [entryRelativePath],
+      isolated: true,
+      errorCode: 'UNSUPPORTED_ARTIFACT_RUNTIME',
+    };
+  }
+
+  const timeout = options.timeoutMs ?? 8000;
+  const env = sanitizedChildEnv();
+  let lastStdout = '';
+
+  try {
+    for (const step of spec.steps) {
+      let isolated;
+      try {
+        isolated = await spawnIsolated(step.cmd, step.args, resolvedRoot, env, {
+          network: 'isolated',
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const errCode = (err as { code?: string } | null)?.code;
+        const isUnavailable =
+          errCode === 'SANDBOX_UNAVAILABLE' ||
+          msg.includes('SANDBOX_UNAVAILABLE') ||
+          msg.includes('ACCESS_DENIED');
+        return {
+          ok: false,
+          checkedFiles: [entryRelativePath],
+          runtime: spec.runtime,
+          isolated: true,
+          executionOutput: msg,
+          errorCode: isUnavailable ? 'SANDBOX_UNAVAILABLE' : 'ARTIFACT_EXECUTION_FAILED',
+        };
+      }
+
+      try {
+        const exitCode = await new Promise<number>((resolve) => {
+          let settled = false;
+          const timer = setTimeout(() => {
+            if (!settled) {
+              settled = true;
+              try {
+                isolated.supervisor.kill();
+              } catch {
+                // ignore kill error
+              }
+              resolve(124);
+            }
+          }, timeout);
+          isolated.supervisor.once('close', (code) => {
+            if (!settled) {
+              settled = true;
+              clearTimeout(timer);
+              resolve(typeof code === 'number' ? code : 1);
+            }
+          });
+          isolated.supervisor.once('error', () => {
+            if (!settled) {
+              settled = true;
+              clearTimeout(timer);
+              resolve(1);
+            }
+          });
+        });
+
+        const stdout = fs.existsSync(isolated.stdoutFile)
+          ? fs.readFileSync(isolated.stdoutFile, 'utf8').trim()
+          : '';
+        const stderr = fs.existsSync(isolated.stderrFile)
+          ? fs.readFileSync(isolated.stderrFile, 'utf8').trim()
+          : '';
+
+        if (exitCode !== 0) {
+          return {
+            ok: false,
+            checkedFiles: [entryRelativePath],
+            runtime: spec.runtime,
+            isolated: true,
+            executionOutput: stderr || stdout || `Exited with code ${exitCode}`,
+            errorCode: exitCode === 124 ? 'ARTIFACT_TIMEOUT' : 'ARTIFACT_EXECUTION_FAILED',
+          };
+        }
+        lastStdout = stdout;
+      } finally {
+        try {
+          if (isolated.tempDir && fs.existsSync(isolated.tempDir)) {
+            fs.rmSync(isolated.tempDir, { recursive: true, force: true });
+          }
+        } catch {
+          // Best-effort cleanup of sandbox temp dir.
+        }
+      }
+    }
+
+    return {
+      ok: true,
+      checkedFiles: [entryRelativePath],
+      runtime: spec.runtime,
+      isolated: true,
       executionOutput: lastStdout,
     };
   } finally {

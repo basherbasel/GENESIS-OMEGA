@@ -1,10 +1,11 @@
-﻿import { test } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildStandaloneTarget } from './omega_standalone_builder.js';
-import { verifyAndRunLocalArtifact } from './omega_artifact_runner.js';
+import { verifyAndRunLocalArtifact, verifyAndRunLocalArtifactIsolated } from './omega_artifact_runner.js';
+import { verifyGeneratedWorkspace } from './omega_workspace_verifier.js';
 import { MemoryBudgetGuard } from '../runtime/memory_guard.js';
 
 const testGuard = new MemoryBudgetGuard({
@@ -1222,6 +1223,44 @@ test('verifyAndRunLocalArtifact executes TypeScript, Dart (when available) and f
     const traversal = verifyAndRunLocalArtifact(tmpRoot, '../outside.ts', { guard: testGuard, execute: true });
     assert.equal(traversal.ok, false);
     assert.equal(traversal.errorCode, 'PATH_TRAVERSAL_BLOCKED');
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('verifyGeneratedWorkspace rejects cross-file taint flows and reports taintFindingsCount', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-ws-taint-'));
+  try {
+    fs.writeFileSync(
+      path.join(tmpRoot, 'exec_helper.ts'),
+      'import { execSync } from "node:child_process";\nexport function runCmd(c: string) { return execSync(c); }\n',
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(tmpRoot, 'entry.ts'),
+      'import { runCmd } from "./exec_helper";\nconst userCmd = req.query.cmd;\nrunCmd(userCmd);\n',
+      'utf8'
+    );
+    const report = verifyGeneratedWorkspace(tmpRoot, testGuard);
+    assert.equal(report.ok, false);
+    assert.ok(report.taintFindingsCount >= 1);
+    assert.ok(report.issues.some((i) => i.includes('CWE-78')));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('verifyAndRunLocalArtifactIsolated runs or fails closed with SANDBOX_UNAVAILABLE', async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-iso-runner-'));
+  try {
+    fs.writeFileSync(path.join(tmpRoot, 'hello.js'), 'console.log("ISO_OK");\n', 'utf8');
+    const res = await verifyAndRunLocalArtifactIsolated(tmpRoot, 'hello.js', { guard: testGuard, execute: true });
+    assert.equal(res.isolated, true);
+    if (!res.ok) {
+      assert.equal(res.errorCode, 'SANDBOX_UNAVAILABLE');
+    } else {
+      assert.equal(res.executionOutput, 'ISO_OK');
+    }
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }

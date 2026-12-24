@@ -234,7 +234,12 @@ function extractFileSummaries(file: string, raw: string, rules: LanguageRules): 
       currentSanitized = new Set();
       fnHasSource = false;
       braceDepth = (line.match(/\{/g) || []).length - (line.match(/\}/g) || []).length;
-      continue;
+      if (jsFn && !(line.includes('{') && braceDepth <= 0)) {
+        continue;
+      }
+      if (pyFn && line.trim().endsWith(':')) {
+        continue;
+      }
     }
 
     if (currentFn) {
