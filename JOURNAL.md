@@ -118,6 +118,14 @@
 - **الأدلة (Windows، 2026-12-23):** `npm run lint` → exit 0؛ `npm test` → **409 حالات** (405 ناجح + 0 فاشل + 4 POSIX متخطّاة)؛ `npm run test:e2e` → **19/19**؛ `npm run check` → exit 0 `critical 10/10` و`SECRETS_OK findings=0 scanned=232`؛ `npm run pre-delivery` → exit 0 `PRE_DELIVERY_READY` (check + build + e2e + secrets)؛ `git diff --name-only f1506ff -- src/lib/ai_pipeline.ts` فارغ (وزياد `memory_guard`/`core_laws`/`os_sandbox` فارغة)؛ `git status --short` نظيف؛ 7 التزامات ذرّية من `53aa7b2` إلى `e71a02c`.
 - **الدرس:** بوابة الاختبار الناجحة ليست دليلاً واحداً: بيئة مضيف متغيرة (وسم نموذج، أذنات إنشاء عملية) تُسقط بوابات صحة لا علاقة لها بالكود، والفصل بين «عطل الكود» و«عطل البيئة» هو ما يمنع تعديلاً يهين التغيير الصحيح؛ والتأجيل بدليله (أمر حاصر + خطوة فك) أنسب من تجاوز صامت.
 
+## 2026-12-24 — إغلاق فجوات التحقق والتأمين والاستقلالية (`1dad42f` + `4d2824f` + هذا الالتزام)
+
+- **قالب Flutter ومتحقق Dart (`1dad42f`):** ترقية `mobile-app` في `solution_catalog.ts` إلى تطبيق Material 3 عربي (`lib/main.dart`, `TaskStore.toggle`) مع اختبار `test/task_test.dart` يعمل دون اتصال عبر `dart --enable-asserts test/task_test.dart`، وتحديث `verifier.ts` ليشغّل هذا المسار لبيئة `flutter` مع الحفاظ على `dart test` كمسار احتياطي، وإضافة اختبار `solution_catalog.test.ts`.
+- **تتبّع التلوث عبر الملفات (`4d2824f`):** ترقية `security/taint_scanner.ts` لتحليل من مرحلتين يتتبّع `sourceExporters` و`sinkWrappers` عبر الاستيرادات النسبية والوحدات مع احترام `SANITIZERS` وإثبات `crossFileFrom` في `security_v3.test.ts` (4/4).
+- **الشفاء المغلق في خط الإنتاج وتحديد المعدل العام (`4d2824f`):** دمج `healProject` + `HealCycleBreaker` داخل `runPipelineSynthesis` في `server.ts` لإصلاح مخرجات `ollama-local` والمسارات المحلية تلقائياً عند فشل التحقق وإعادة التحقق عبر `verifyProjectWorkspace`، وتوسيع `limitedPath` ليشمل كل طلبات التعديل (`POST`/`PUT`/`PATCH`/`DELETE`) تحت `/api/*` مع استثناء `/api/auth/*` والقراءة الخفيفة (`/api/events`، `/api/status`، `/api/health`).
+- **مُشغّل الباني المستقل متعدد اللغات:** ترقية `orchestrator/omega_artifact_runner.ts` لدعم تنفيذ/ترجمة `.py`، `.js`/`.ts`، `.dart`، `.go`، `.c`/`.cpp`، `.rs`، `.rb`/`.php`/`.lua`/`.ps1`/`.sh` ببيئة معقّمة ورفض الروابط الرمزية وفشل مغلق (`UNSUPPORTED_ARTIFACT_RUNTIME` / `RUNTIME_NOT_INSTALLED`)؛ `omega_standalone_builder.test.ts` **54/54 ناجح**.
+- **الأدلة (2026-12-24):** `npm run lint` exit 0؛ `npm run check:secrets` `SECRETS_OK findings=0 scanned=232`؛ `npm run build` ناجح؛ `npm run doctor -- --ci` `critical 4/4` (+6 متخطاة)؛ `git diff --name-only -- src/lib/ai_pipeline.ts` فارغ.
+
 ## ما تعلّمته عن نفسي
 
 - أميل إلى إعلان الإنجاز قبل التحقق؛ قاعدة الدليل تقلل هذا الخطأ.

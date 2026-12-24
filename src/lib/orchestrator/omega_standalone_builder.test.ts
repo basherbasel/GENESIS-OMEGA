@@ -1196,3 +1196,33 @@ test('buildStandaloneTarget generates Forth Makefile and main.fs offline', () =>
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('verifyAndRunLocalArtifact executes TypeScript, Dart (when available) and fails closed on unsupported/traversal', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-runner-multi-'));
+  try {
+    fs.writeFileSync(path.join(tmpRoot, 'ok.ts'), 'const x: number = 21 * 2; console.log(`TS:${x}`);\n', 'utf8');
+    const tsRes = verifyAndRunLocalArtifact(tmpRoot, 'ok.ts', { guard: testGuard, execute: true });
+    assert.equal(tsRes.ok, true, tsRes.executionOutput);
+    assert.equal(tsRes.runtime, 'tsx');
+    assert.equal(tsRes.executionOutput, 'TS:42');
+
+    fs.writeFileSync(path.join(tmpRoot, 'probe.dart'), 'void main() { assert(1 + 1 == 2); print("DART_OK"); }\n', 'utf8');
+    const dartRes = verifyAndRunLocalArtifact(tmpRoot, 'probe.dart', { guard: testGuard, execute: true });
+    if (dartRes.errorCode !== 'RUNTIME_NOT_INSTALLED') {
+      assert.equal(dartRes.ok, true, dartRes.executionOutput);
+      assert.equal(dartRes.runtime, 'dart');
+      assert.equal(dartRes.executionOutput, 'DART_OK');
+    }
+
+    fs.writeFileSync(path.join(tmpRoot, 'notes.txt'), 'not executable\n', 'utf8');
+    const unsupported = verifyAndRunLocalArtifact(tmpRoot, 'notes.txt', { guard: testGuard, execute: true });
+    assert.equal(unsupported.ok, false);
+    assert.equal(unsupported.errorCode, 'UNSUPPORTED_ARTIFACT_RUNTIME');
+
+    const traversal = verifyAndRunLocalArtifact(tmpRoot, '../outside.ts', { guard: testGuard, execute: true });
+    assert.equal(traversal.ok, false);
+    assert.equal(traversal.errorCode, 'PATH_TRAVERSAL_BLOCKED');
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
