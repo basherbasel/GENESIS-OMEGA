@@ -128,3 +128,27 @@ test('generated toolchain solutions run when their compilers are installed', asy
     }
   }
 });
+
+test('mobile-app emits Flutter RTL UI and verifies offline via dart --enable-asserts', async (t) => {
+  const files = generateSolutionFiles('mobile-app', 'Omega Tasks', 'تطبيق مهام');
+  assert.ok(files['lib/main.dart']?.includes('OmegaTasksApp'));
+  assert.ok(files['lib/main.dart']?.includes('TextDirection.rtl'));
+  assert.ok(files['lib/domain/task.dart']?.includes('bool toggle(int id)'));
+  assert.ok(files['pubspec.yaml']?.includes('flutter_test'));
+
+  if (!hasTool('dart')) {
+    t.skip('dart is not installed on this host');
+    return;
+  }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-sol-mobile-app-'));
+  try {
+    const summary = await verifyProjectWorkspace(dir, files, 'flutter');
+    assert.equal(summary.exitCode, 0, summary.outputSnippet.slice(-300));
+    assert.equal(summary.ranRealTests, true);
+    assert.equal(summary.testsExecuted, 1);
+    assert.equal(summary.testsPassed, 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -325,7 +325,12 @@ export async function verifyProjectWorkspace(
     // runtime is installed. A missing toolchain is reported as skipped, never
     // as a passed test.
     runtime = 'toolchain-command';
-    const commands = TOOLCHAIN_TESTS[ecosystemKey]!;
+    const commands =
+      ecosystemKey === 'flutter' &&
+      files['test/task_test.dart'] &&
+      !/package:test\//.test(files['test/task_test.dart'])
+        ? [{ cmd: 'dart', args: ['--enable-asserts', 'test/task_test.dart'] }]
+        : TOOLCHAIN_TESTS[ecosystemKey]!;
     let skipped = false;
     for (const step of commands) {
       const executable = resolveToolchainCommand(resolvedRoot, step.cmd);
